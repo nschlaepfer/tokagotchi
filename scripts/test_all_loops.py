@@ -123,6 +123,8 @@ def test_00_imports():
     import src.usage_flywheel.flywheel
     import src.usage_flywheel.redaction
     import src.usage_flywheel.store
+    import src.soft_prompt
+    import src.loop1_gepa.mutation_validation
     return "All modules imported successfully"
 
 
@@ -1826,6 +1828,149 @@ def test_28_loop1_mutation_validation():
     return "Chat replies are rejected in both Loop 1 paths; real prompts pass"
 
 
+def test_29_soft_prompt_loop():
+    """Soft-prompt loop: trace selection, layout, composition cost and gating (CPU only)."""
+    import tempfile
+
+    from src.config import MasterConfig, load_config
+    from src.soft_prompt.compose import SoftPromptRecord, list_soft_prompts, plan_composition
+    from src.soft_prompt.layout import (
+        build_example_layout,
+        choose_context_prefix,
+        example_key,
+        split_rendered_chat,
+    )
+    from src.soft_prompt.schedule import cosine_lr
+    from src.soft_prompt.traces import select_training_examples
+
+    cfg = load_config(PROJECT_ROOT / "config")
+    sp = cfg.soft_prompt
+    assert sp.enabled is False, "Soft-prompt loop must be off by default"
+    assert sp.num_virtual_tokens == 256 and sp.prefix_fraction == 0.5
+
+    def record(meta, answer="Done."):
+        return {
+            "example": {"messages": [
+                {"role": "system", "content": "You are a coding agent."},
+                {"role": "user", "content": "Fix the failing test."},
+                {"role": "assistant", "content": answer},
+            ]},
+            "metadata": meta,
+        }
+
+    records = [
+        record({"source": "usage_flywheel", "review_status": "accepted", "task_type": "real_user_task"}),
+        record({"source": "usage_flywheel", "review_status": "unreviewed", "task_type": "real_user_task"}),
+        record({"source": "usage_flywheel", "review_status": "accepted", "is_private": True}),
+        record({"source": "codex", "failure_mode": "teacher_corrected", "task_type": "code_debugging"}),
+        record({"source": "codex", "failure_mode": "teacher_corrected", "task_type": "code_debugging",
+                "judge_passed": True}),
+        record({"source": "sdpo", "failure_mode": "sdpo_divergent", "task_type": "code_debugging",
+                "verified": True}),
+        record({"source": "usage_flywheel", "review_status": "accepted"}, answer="  "),
+    ]
+    datasets, skipped = select_training_examples(records)
+    assert {k: len(v) for k, v in datasets.items()} == {"real_user_task": 1, "code_debugging": 1}, datasets
+    assert skipped["unverified_teacher_trace"] == 1
+    assert skipped["private_or_sensitive"] == 1
+    assert skipped["not_teacher_trace"] == 1
+    assert skipped["no_assistant_response"] == 1
+    loose, _ = select_training_examples(records, include_unverified_teacher_traces=True)
+    assert len(loose["code_debugging"]) == 2
+
+    # Prefix F: about half of examples, deterministic, 128-256 tokens, never its own prompt.
+    pool = [[i] * 300 for i in range(50)]
+    keys = [example_key([{"role": "user", "content": f"task {i}"}]) for i in range(400)]
+    picks = [choose_context_prefix(k, pool, own_index=i % 50) for i, k in enumerate(keys)]
+    share = sum(1 for p in picks if p) / len(picks)
+    assert 0.40 <= share <= 0.60, share
+    assert all(128 <= len(p) <= 256 for p in picks if p)
+    assert all((i % 50) not in set(p) for i, p in enumerate(picks) if p)
+    assert picks[0] == choose_context_prefix(keys[0], pool, own_index=0)
+
+    # Slot goes right after the system header; only the response carries loss.
+    def chatml(messages, add_generation_prompt):
+        text = "".join(f"<|im_start|>{m['role']}\n{m['content']}<|im_end|>\n" for m in messages)
+        return text + ("<|im_start|>assistant\n" if add_generation_prompt else "")
+
+    chat = split_rendered_chat(chatml, records[0]["example"]["messages"])
+    assert chat.before_slot == "<|im_start|>system\n"
+    assert chat.after_slot.startswith("You are a coding agent.<|im_end|>")
+    assert chat.after_slot.endswith("<|im_start|>assistant\n")
+    assert chat.completion == "Done.<|im_end|>\n"
+    no_system = split_rendered_chat(chatml, records[0]["example"]["messages"][1:])
+    assert no_system.before_slot == "<|im_start|>system\n"
+    inference = split_rendered_chat(chatml, records[0]["example"]["messages"][:2], for_inference=True)
+    assert inference.completion == ""
+
+    layout = build_example_layout([1, 2], [3, 4, 5], [6, 7], num_virtual_tokens=4, prefix_ids=[9] * 10)
+    assert layout.slot_start == 12 and layout.prompt_length == 19 and layout.total_length == 21
+    assert layout.loss_mask() == [0] * 19 + [1, 1]
+    trimmed = build_example_layout([1, 2], [3, 4, 5], [6, 7], num_virtual_tokens=4,
+                                   prefix_ids=[9] * 10, max_seq_length=14)
+    assert len(trimmed.prefix_ids) == 3 and trimmed.total_length == 14
+    assert build_example_layout([1], [2], [3], num_virtual_tokens=4, max_seq_length=6) is None
+
+    # Composition cost against num_ctx 2048.
+    four = [SoftPromptRecord(skill=f"s{i}", path="", num_virtual_tokens=256) for i in range(4)]
+    plan = plan_composition(four, num_ctx=2048, max_context_fraction=0.5)
+    assert plan.ok and plan.soft_tokens == 1024 and plan.remaining_context == 1024
+    assert plan.skills == ["s0", "s1", "s2", "s3"]
+    five = four + [SoftPromptRecord(skill="s4", path="", num_virtual_tokens=256)]
+    assert "context_budget_exceeded" in plan_composition(five, num_ctx=2048).issues
+    assert "duplicate_skills:s0" in plan_composition(four + four[:1], num_ctx=8192).issues
+
+    with tempfile.TemporaryDirectory() as tmp:
+        skill_dir = Path(tmp) / "code_debugging"
+        skill_dir.mkdir()
+        (skill_dir / "meta.json").write_text(json.dumps({"skill": "code_debugging", "num_virtual_tokens": 256}))
+        saved = list_soft_prompts(tmp)
+        assert [r.skill for r in saved] == ["code_debugging"]
+
+    assert abs(cosine_lr(0, 200, 0.03, 0.003) - 0.03) < 1e-12
+    assert abs(cosine_lr(200, 200, 0.03, 0.003) - 0.003) < 1e-12
+    assert 0.003 < cosine_lr(100, 200, 0.03, 0.003) < 0.03
+
+    # Training is refused while the loop is disabled, before torch is imported.
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "run_soft_prompt_loop", PROJECT_ROOT / "scripts" / "run_soft_prompt_loop.py"
+    )
+    runner = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = runner
+    spec.loader.exec_module(runner)
+    refused = False
+    try:
+        runner.check_training_allowed(cfg)
+    except runner.SoftPromptLoopDisabled:
+        refused = True
+    assert refused, "Training must be refused when soft_prompt.enabled is false"
+
+    enabled = MasterConfig()
+    enabled.soft_prompt.enabled = True
+    from src.orchestrator.safety_gates import SafetyGateError
+
+    gated = False
+    try:
+        runner.check_training_allowed(enabled)
+    except SafetyGateError:
+        gated = True
+    assert gated, "Training must still need the autonomous-SFT safety gate"
+
+    # Optional: check the Muon orthogonalisation when torch is installed.
+    try:
+        import torch
+    except ImportError:
+        return "Selection, layout, composition and gating OK (torch not installed; Muon check skipped)"
+    from src.soft_prompt.trainer import newton_schulz_orthogonalize
+
+    ortho = newton_schulz_orthogonalize(torch.randn(16, 64, generator=torch.Generator().manual_seed(0)))
+    singular = torch.linalg.svdvals(ortho)
+    assert float(singular.max()) < 1.5 and float(singular.min()) > 0.5
+    return "Selection, layout, composition, gating and Muon step OK"
+
+
 # ===================================================================
 # Main
 # ===================================================================
@@ -1881,6 +2026,7 @@ def main():
         ("Test 27: Docker proof runner dry run", test_26_docker_proof_runner_dry_run),
         ("Test 28: Tokagotchi doctor", test_27_tokagotchi_doctor),
         ("Test 29: Loop 1 mutation validation", test_28_loop1_mutation_validation),
+        ("Test 30: Soft-prompt loop (CPU)", test_29_soft_prompt_loop),
     ]
 
     for name, func in tests:

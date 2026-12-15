@@ -38,6 +38,22 @@ GEPA-style evolutionary optimization of prompts and context. No weight updates �
 
 Corrections accumulate into a diversity-aware training buffer, then **LoRA fine-tuning via Unsloth** bakes the lessons into weights. Based on [SCoRe](https://arxiv.org/abs/2504.01408), [SDPO](https://arxiv.org/abs/2601.20802), and [OPSD](https://arxiv.org/abs/2601.18734).
 
+### Soft-prompt distillation (optional, off by default)
+A lighter alternative to LoRA for teaching skills. The student's weights stay frozen; each skill gets its own **soft prompt**, 256 trainable input vectors placed in the system message, learned from verifier-accepted teacher traces in the pending buffer (TaskJudge-passed or user-accepted flywheel traces; Loop 2's unchecked teacher corrections only if you opt in). About half the training examples get a random 128–256-token context prefix so a prompt still works when other context sits in front of it, and prompts for several skills are **concatenated at inference**. Based on [Composable Soft Prompt Distillation (CSPD)](https://arxiv.org/abs/2611.27376).
+
+Two practical limits:
+
+- **Context cost.** Every prompt you compose takes its length out of the student's context. With `num_ctx` 2048, four 256-vector prompts use half the window. `plan` and `compose` check this against `soft_prompt.max_context_fraction`.
+- **Serving.** Ollama can't take soft prompts. Using them needs a Hugging Face `inputs_embeds` path (`compose_inputs_embeds` in `src/soft_prompt/trainer.py`); the loop is not wired into `master_loop` yet.
+
+```bash
+python scripts/run_soft_prompt_loop.py plan                         # CPU: usable traces per skill
+python scripts/run_soft_prompt_loop.py compose code_debugging api_orchestration  # CPU: context check
+python scripts/run_soft_prompt_loop.py train --skill code_debugging  # GPU; needs soft_prompt.enabled + the autonomous-SFT gate
+```
+
+The implementation follows the paper's text and is written from scratch. The paper's reference code ([UCSB-AI/CSPD](https://github.com/UCSB-AI/CSPD)) is CC BY-NC 4.0 and is not included here.
+
 ### Loop 3 — Reinforcement Learning (overnight)
 Tree-GRPO with shared prefix rollouts for 4x efficiency. DAPO's asymmetric clipping prevents entropy collapse. RAGEN's trajectory filtering catches echo traps. Quantization noise from fitting on 32GB actually helps exploration. Based on [Tree-GRPO](https://arxiv.org/abs/2504.07641), [QeRL](https://arxiv.org/abs/2502.15405), [DAPO](https://arxiv.org/abs/2503.14476), and [RAGEN](https://arxiv.org/abs/2504.11723).
 
@@ -102,14 +118,14 @@ Verified on 2026-07-27:
 |------|---------|-----|
 | Student / local serving | `qwen3.6:27b` | Current open Qwen3.6 dense 27B model with Ollama support. On this 32GB RTX 5090 setup it was pulled and smoke-tested with `num_ctx=2048`; avoid large contexts until re-tested. See [Ollama qwen3.6](https://ollama.com/library/qwen3.6) and [Qwen3.6-27B on Hugging Face](https://huggingface.co/Qwen/Qwen3.6-27B). |
 | Teacher / judge / reviewer | `gpt-5.6-sol` with `medium` effort | Default Codex teacher path through `codex exec`, using the user's Codex subscription auth. See the [OpenAI Codex CLI docs](https://learn.chatgpt.com/docs/codex/cli) and [Codex repository](https://github.com/openai/codex). |
-| Optional Claude provider | `claude-opus-5` with `high` effort | Kept for users with Claude Code access. To use it, set `opus.provider: "claude"`, `opus.model: "claude-opus-5"`, and `opus.model_reasoning_effort: "high"` in `config/master.yaml`. See [Claude models](https://platform.claude.com/docs/en/about-claude/models/overview) and [Claude Code model settings](https://code.claude.com/docs/en/settings). |
+| Optional Claude provider | `claude-opus-5` with `high` effort | Kept for users with Claude Code access. To use it, set `teacher.provider: "claude"`, `teacher.model: "claude-opus-5"`, and `teacher.model_reasoning_effort: "high"` in `config/master.yaml`. See [Claude models](https://platform.claude.com/docs/en/about-claude/models/overview) and [Claude Code model settings](https://code.claude.com/docs/en/settings). |
 
 ## Requirements
 
 - **GPU**: NVIDIA RTX 5090 (32GB) or similar
 - **OS**: Windows 11 (Git Bash / MSYS2)
 - **Docker**: Required for default arena loops. Host subprocess mode is available only with an explicit unsafe dev flag.
-- **CLI**: Codex CLI logged into your ChatGPT/Codex subscription. Claude Code CLI is optional and only needed if you switch `opus.provider` to `claude`.
+- **CLI**: Codex CLI logged into your ChatGPT/Codex subscription. Claude Code CLI is optional and only needed if you switch `teacher.provider` to `claude`.
 - **Python**: 3.11+
 - **Model**: Pulled via Ollama (`ollama pull qwen3.6:27b`). The default config caps local student calls at `num_ctx=2048` for 32GB VRAM stability.
 - **Training**: `pip install unsloth triton-windows`; for LoRA training, download `Qwen/Qwen3.6-27B` to `models/Qwen3.6-27B`
@@ -182,6 +198,7 @@ tokagotchi/
 │   ├── loop1_gepa/      # Prompt evolution: genome, mutations, Pareto frontier
 │   ├── loop2_distill/   # SDPO + Unsloth SFT: trace surgery, training, mentor sessions
 │   ├── loop3_rl/        # RL: Tree-GRPO, DAPO clipping, trajectory filtering
+│   ├── soft_prompt/     # Optional CSPD soft-prompt distillation (frozen student)
 │   ├── arena/           # Docker/explicit-dev sandboxes + tools (bash, python, SQL, APIs)
 │   ├── curriculum/      # Self-Evolving Curriculum, task generation, frontier probing
 │   ├── usage_flywheel/  # Real-use traces, redaction, Codex boost, feedback controls
@@ -245,6 +262,7 @@ This project introduces **Divergence-Gated Hierarchical Distillation (DGHD)** �
 | [Training-Free GRPO](https://arxiv.org/abs/2503.04644) | Context-space optimization beats weight updates |
 | [WEBRL](https://arxiv.org/abs/2411.02337) (ICLR 2025) | Self-evolving curriculum; 9x improvement |
 | [HCAPO](https://arxiv.org/abs/2603.08754) (2026) | Hindsight credit assignment for long-horizon agents |
+| [CSPD](https://arxiv.org/abs/2611.27376) (2026) | Composable per-skill soft prompts distilled onto a frozen student |
 
 ## Cost Estimates
 
@@ -253,7 +271,7 @@ This project introduces **Divergence-Gated Hierarchical Distillation (DGHD)** �
 | Loop 1 mutations | Codex subscription / provider-limited | tracked for observability |
 | Loop 2 SDPO (local) | $0 | $0 |
 | Loop 2 teacher fallback | Codex subscription / provider-limited | tracked for observability |
-| Optional Claude mode | Claude Code subscription / provider-limited | only used if `opus.provider: "claude"` |
+| Optional Claude mode | Claude Code subscription / provider-limited | only used if `teacher.provider: "claude"` |
 | Loop 2 training (local, Unsloth) | $0 | $0 |
 | Loop 3 RL (local) | $0 (overnight) | $0 |
 | **Local compute total** | | **$0 marginal API spend** |

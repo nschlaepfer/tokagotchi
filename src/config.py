@@ -198,6 +198,40 @@ class UsageFlywheelConfig:
 
 
 @dataclass
+class SoftPromptConfig:
+    """Soft-prompt distillation loop (CSPD, arXiv 2611.27376). Off by default."""
+
+    enabled: bool = False
+    # Pending-buffer metadata key that names a record's skill.
+    skill_key: str = "task_type"
+    # Skills to train; empty means every skill with enough examples.
+    skills: list[str] = field(default_factory=list)
+    num_virtual_tokens: int = 256
+    # Use Loop 2 teacher-corrected traces that no verifier checked.
+    include_unverified_teacher_traces: bool = False
+    min_examples_per_skill: int = 32
+    # Random context prefix F on about half of the training examples.
+    prefix_fraction: float = 0.5
+    prefix_min_tokens: int = 128
+    prefix_max_tokens: int = 256
+    optimizer: str = "muon"  # muon | adamw
+    learning_rate: float = 0.03
+    min_learning_rate: float = 0.003
+    total_updates: int = 200
+    global_batch_size: int = 64
+    micro_batch_size: int = 1
+    grad_clip: float = 1.0
+    seed: int = 42
+    load_in_4bit: bool = True
+    gradient_checkpointing: bool = True
+    # Training sequence limit, including the soft prompt itself.
+    max_seq_length: int = 2048
+    # Composed prompts may use at most this share of the student's num_ctx.
+    max_context_fraction: float = 0.5
+    output_dir: str = "./data/soft_prompts"
+
+
+@dataclass
 class MasterConfig:
     model: ModelConfig = field(default_factory=ModelConfig)
     teacher: TeacherConfig = field(default_factory=TeacherConfig)
@@ -211,6 +245,7 @@ class MasterConfig:
     reward_weights: RewardWeights = field(default_factory=RewardWeights)
     codex: CodexConfig = field(default_factory=CodexConfig)
     usage_flywheel: UsageFlywheelConfig = field(default_factory=UsageFlywheelConfig)
+    soft_prompt: SoftPromptConfig = field(default_factory=SoftPromptConfig)
     data_dir: str = "./data"
 
     @property
@@ -253,6 +288,7 @@ def load_config(config_dir: str | Path = "config") -> MasterConfig:
     yaml_files = [
         "master.yaml", "loop1_gepa.yaml", "loop2_distill.yaml",
         "loop3_rl.yaml", "arena.yaml", "curriculum.yaml", "rewards.yaml",
+        "soft_prompt.yaml",
     ]
 
     for fname in yaml_files:

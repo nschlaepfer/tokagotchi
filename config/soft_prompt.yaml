@@ -1,0 +1,39 @@
+# Soft-prompt distillation loop (CSPD: Composable Soft Prompt Distillation,
+# arXiv 2611.27376). Trains one soft prompt per skill on a frozen student from
+# verifier-accepted teacher traces in the pending buffer.
+#
+# Off by default. Training also needs the autonomous-SFT safety gate
+# (safety.enable_autonomous_sft plus valid gate evidence), like Loop 2 SFT.
+#
+# Context cost: every prompt used at inference takes num_virtual_tokens of the
+# student's context. With num_ctx 2048, four 256-token prompts use half of it.
+# Ollama cannot take soft prompts; serving them needs a Hugging Face
+# inputs_embeds path (see src/soft_prompt/trainer.py: compose_inputs_embeds).
+soft_prompt:
+  enabled: false
+  skill_key: "task_type"
+  skills: []                      # empty = every skill with enough examples
+  num_virtual_tokens: 256
+  include_unverified_teacher_traces: false
+  min_examples_per_skill: 32
+
+  # Random context prefix F (other same-skill prompts, masked from the loss)
+  prefix_fraction: 0.5
+  prefix_min_tokens: 128
+  prefix_max_tokens: 256
+
+  # Paper recipe. For AdamW use learning_rate 0.01 and min_learning_rate 0.001.
+  optimizer: "muon"
+  learning_rate: 0.03
+  min_learning_rate: 0.003
+  total_updates: 200
+  global_batch_size: 64
+  micro_batch_size: 1
+  grad_clip: 1.0
+  seed: 42
+
+  load_in_4bit: true
+  gradient_checkpointing: true
+  max_seq_length: 2048
+  max_context_fraction: 0.5
+  output_dir: "./data/soft_prompts"
