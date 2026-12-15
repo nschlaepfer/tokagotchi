@@ -110,16 +110,15 @@ class RLRunner:
             logger.info("Loading model for RL training: %s", model_path)
 
             self._tokenizer = AutoTokenizer.from_pretrained(
-                model_path, trust_remote_code=True
+                model_path
             )
             if self._tokenizer.pad_token is None:
                 self._tokenizer.pad_token = self._tokenizer.eos_token
 
             base_model = AutoModelForCausalLM.from_pretrained(
                 model_path,
-                torch_dtype=torch.bfloat16 if config.bf16 else torch.float16,
+                dtype=torch.bfloat16 if config.bf16 else torch.float16,
                 device_map="auto",
-                trust_remote_code=True,
             )
 
             lora_config = LoraConfig(

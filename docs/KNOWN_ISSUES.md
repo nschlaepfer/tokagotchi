@@ -42,7 +42,7 @@ Autonomous SFT, RL, and checkpoint promotion are disabled by default until `data
 
 Loading Qwen 3.5 (9B or 27B) with `BitsAndBytesConfig(load_in_4bit=True)` caused a segmentation fault during model weight loading. The crash happened deep in the CUDA quantization kernels.
 
-The current default is Qwen3.6 27B. Keep the Unsloth path for Qwen3.6 unless raw bitsandbytes 4-bit loading has been explicitly revalidated on the target driver/CUDA stack. Do not "fix" this by switching training back to raw `BitsAndBytesConfig(load_in_4bit=True)`.
+The current default is Qwen3.8 27B, which shares the Qwen3.5-family architecture. Keep the Unsloth path for Qwen3.6 and Qwen3.8 unless raw bitsandbytes 4-bit loading has been explicitly revalidated on the target driver/CUDA stack. Do not "fix" this by switching training back to raw `BitsAndBytesConfig(load_in_4bit=True)`.
 
 ### Root Cause
 
@@ -95,7 +95,7 @@ import torch
 from transformers import AutoModelForCausalLM, BitsAndBytesConfig
 bnb = BitsAndBytesConfig(load_in_4bit=True, bnb_4bit_compute_dtype=torch.bfloat16)
 model = AutoModelForCausalLM.from_pretrained(
-    'models/Qwen3.6-27B',
+    'models/Qwen3.8-27B',
     quantization_config=bnb, device_map='auto', trust_remote_code=True
 )
 "
@@ -118,7 +118,7 @@ model = AutoModelForCausalLM.from_pretrained(
 
 ### Problem
 
-`qwen3.6:27b` can fail during Ollama startup with a CUDA out-of-memory error when the serving context/compute allocation is too large for the current GPU state. On the tested RTX 5090 32GB setup, the unbounded smoke test failed while allocating compute buffers.
+`qwen3.6:27b` (the earlier default; `qwen3.8:27b` is the same 18GB class and has not been re-tested yet) can fail during Ollama startup with a CUDA out-of-memory error when the serving context/compute allocation is too large for the current GPU state. On the tested RTX 5090 32GB setup, the unbounded smoke test failed while allocating compute buffers.
 
 ### Supported Path
 

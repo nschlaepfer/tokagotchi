@@ -128,7 +128,7 @@ def load_frozen_student(base_model_path: str, max_seq_length: int, load_in_4bit:
         import torch
         from transformers import AutoModelForCausalLM, AutoTokenizer
 
-        kwargs: dict[str, Any] = {"device_map": "auto", "torch_dtype": torch.bfloat16}
+        kwargs: dict[str, Any] = {"device_map": "auto", "dtype": torch.bfloat16}
         if load_in_4bit:
             from transformers import BitsAndBytesConfig
 

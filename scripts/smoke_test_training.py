@@ -204,14 +204,14 @@ def main():
         "--model-path",
         default=os.path.join(
             os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-            "models", "Qwen3.6-27B",
+            "models", "Qwen3.8-27B",
         ),
     )
     args = parser.parse_args()
 
     if not os.path.exists(args.model_path):
         print(f"ERROR: Model not found at {args.model_path}")
-        print("Download it first: huggingface-cli download Qwen/Qwen3.6-27B --local-dir models/Qwen3.6-27B")
+        print("Download it first: huggingface-cli download Qwen/Qwen3.8-27B --local-dir models/Qwen3.8-27B")
         sys.exit(1)
 
     test_4bit_load_and_train(args.model_path)

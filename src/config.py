@@ -12,18 +12,18 @@ import yaml
 @dataclass
 class ModelConfig:
     # Ollama model for inference (Loop 1 rollouts, arena episodes)
-    name: str = "qwen3.6:27b"
+    name: str = "qwen3.8:27b"
     # Base Ollama model used when merging LoRA adapters back into GGUF.
     # This stays stable even after the serving model switches to tokagotchi:latest.
-    base_ollama_model: str = "qwen3.6:27b"
+    base_ollama_model: str = "qwen3.8:27b"
     quantization: str = "q4_k_m"  # Ollama handles quantization internally
     ollama_port: int = 11434
     ollama_host: str = "localhost"
     ollama_num_ctx: int = 2048
     # HuggingFace model for training (Loop 2 SFT, Loop 3 RL)
-    hf_model_path: str = "models/Qwen3.6-27B"
+    hf_model_path: str = "models/Qwen3.8-27B"
     # Same local path kept for compatibility with earlier config references.
-    hf_model_path_27b: str = "models/Qwen3.6-27B"
+    hf_model_path_27b: str = "models/Qwen3.8-27B"
     # Larger sparse coding model for later scale-up on machines with enough headroom.
     hf_model_path_35b_a3b: str = "models/Qwen3.6-35B-A3B"
 
@@ -37,7 +37,7 @@ class TeacherConfig:
     hourly_budget_usd: float = 10.0
     # Path kept from the Opus-era name so existing session logs stay in place.
     session_dir: str = "./data/opus_sessions"
-    model: str = "gpt-5.6-sol"
+    model: str = "gpt-6.2-sol"
     model_reasoning_effort: str = "medium"
     default_max_turns: int = 10
     default_max_budget_per_call_usd: float = 0.50
@@ -165,9 +165,9 @@ class RewardWeights:
 
 @dataclass
 class CodexConfig:
-    """Configuration for Codex (GPT-5.6 Sol) integration gates."""
+    """Configuration for Codex (GPT-6.2 Sol) integration gates."""
     enabled: bool = True
-    model: str = "gpt-5.6-sol"
+    model: str = "gpt-6.2-sol"
     model_reasoning_effort: str = "medium"
     # Individual gate toggles
     training_data_review: bool = True

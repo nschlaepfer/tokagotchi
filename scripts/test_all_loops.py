@@ -141,7 +141,7 @@ def test_01_config_loading():
     assert cfg.model.ollama_port == 11434, f"Expected port 11434, got {cfg.model.ollama_port}"
     assert cfg.teacher.daily_budget_usd > 0, "Daily budget should be positive"
     assert cfg.teacher.provider == "codex", f"Expected default provider codex, got {cfg.teacher.provider}"
-    assert cfg.teacher.model == "gpt-5.6-sol", f"Expected GPT-5.6 Sol, got {cfg.teacher.model}"
+    assert cfg.teacher.model == "gpt-6.2-sol", f"Expected GPT-6.2 Sol, got {cfg.teacher.model}"
     assert cfg.usage_flywheel.enabled is True, "Usage flywheel should be enabled"
     assert cfg.usage_flywheel.codex_boost == "on_failure", cfg.usage_flywheel.codex_boost
     assert cfg.loop1.population_size > 0, "Population size should be positive"
@@ -353,7 +353,7 @@ def test_06_teacher_client():
 
     cfg = TeacherConfig(
         provider="codex",
-        model="gpt-5.6-sol",
+        model="gpt-6.2-sol",
         model_reasoning_effort="medium",
         daily_budget_usd=5.0,
         hourly_budget_usd=2.0,
@@ -368,10 +368,26 @@ def test_06_teacher_client():
         json_schema={"type": "object", "required": ["status"]},
         max_turns=1,
     )
-    assert cmd[:4] == ["codex", "exec", "--model", "gpt-5.6-sol"]
+    assert cmd[:4] == ["codex", "exec", "--model", "gpt-6.2-sol"]
     assert "--sandbox" in cmd and "read-only" in cmd
     assert any("model_reasoning_effort" in arg for arg in cmd)
     assert stdin_text is None
+
+    # Optional Claude Code provider: tools are disabled with --tools, not
+    # --allowedTools (which only auto-approves), and long prompts use stdin.
+    claude = TeacherClient(
+        config=TeacherConfig(provider="claude", model="opus", model_reasoning_effort="high"),
+        budget_tracker=BudgetTracker(hourly_limit_usd=2.0, daily_limit_usd=5.0),
+    )
+    claude_cmd, claude_stdin = claude._build_command("short prompt", max_turns=1)
+    assert claude_cmd[claude_cmd.index("--model") + 1] == "opus", claude_cmd
+    assert claude_cmd[claude_cmd.index("--tools") + 1] == "", claude_cmd
+    assert "--allowedTools" not in claude_cmd and claude_stdin is None, claude_cmd
+    tool_cmd, _ = claude._build_command("short prompt", tools=["Read", "Grep"], max_turns=1)
+    assert tool_cmd[tool_cmd.index("--tools") + 1] == "Read,Grep", tool_cmd
+    assert tool_cmd[tool_cmd.index("--allowedTools") + 1] == "Read,Grep", tool_cmd
+    long_cmd, long_stdin = claude._build_command("x" * 5000, max_turns=1)
+    assert long_stdin == "x" * 5000 and "-" not in long_cmd, long_cmd
 
     return f"Teacher client default OK: {' '.join(cmd[:8])}"
 
@@ -930,8 +946,8 @@ def test_16_usage_flywheel_store():
         assert report.total_replacements == 1
 
         trace = UsageTrace(user_task=redacted, redaction_report=report.as_dict())
-        trace.student_model = "qwen3.6:27b"
-        trace.teacher_model = "gpt-5.6-sol"
+        trace.student_model = "qwen3.8:27b"
+        trace.teacher_model = "gpt-6.2-sol"
         trace.student_status = "empty"
         trace.codex_status = "ok"
         trace.boost_used = True
@@ -1095,7 +1111,7 @@ def test_19_codex_harness_command():
 
     harness = CodexHarness(
         cwd=PROJECT_ROOT,
-        model="gpt-5.6-sol",
+        model="gpt-6.2-sol",
         effort="medium",
         sandbox="read-only",
     )
@@ -1103,7 +1119,7 @@ def test_19_codex_harness_command():
         "Reply OK",
         output_path=PROJECT_ROOT / "data" / "usage_traces" / "last.txt",
     )
-    assert cmd[:4] == ["codex", "exec", "--model", "gpt-5.6-sol"]
+    assert cmd[:4] == ["codex", "exec", "--model", "gpt-6.2-sol"]
     assert "--json" in cmd
     assert "--output-last-message" in cmd
     assert "--sandbox" in cmd and "read-only" in cmd

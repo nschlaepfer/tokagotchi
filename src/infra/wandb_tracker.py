@@ -40,7 +40,7 @@ def init(
             config=config or {},
             tags=tags or ["tokagotchi"],
             resume="allow",
-            reinit=True,
+            reinit="finish_previous",
         )
         _initialized = True
         logger.info("wandb initialized: %s/%s", project, _run.name)

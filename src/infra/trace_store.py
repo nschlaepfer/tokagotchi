@@ -1,7 +1,7 @@
 """Meta-Harness style filesystem-based trace store.
 
 Logs every pipeline action as structured JSON/JSONL so that both
-Codex (GPT-5.6 Sol) and optional Claude can read historical traces for
+Codex (GPT-6.2 Sol) and optional Claude can read historical traces for
 causal reasoning over prior failures.
 
 Reference: Meta-Harness (arxiv 2603.28052) — "the main advantage is

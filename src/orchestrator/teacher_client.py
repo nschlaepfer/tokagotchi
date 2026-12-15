@@ -28,6 +28,11 @@ from src.orchestrator.budget_tracker import BudgetTracker
 
 logger = logging.getLogger(__name__)
 
+# Claude Code reads piped stdin together with the -p prompt
+# (``cat file | claude -p "query"``), so long prompts go on stdin with this
+# short instruction as the positional prompt.
+_STDIN_PROMPT = "Follow the instructions provided on standard input."
+
 # ---------------------------------------------------------------------------
 # Response container
 # ---------------------------------------------------------------------------
@@ -56,7 +61,7 @@ class TeacherResponse:
 class TeacherClient:
     """Async wrapper around the configured teacher CLI.
 
-    Configs default to Codex/GPT-5.6 Sol; Claude Code remains available by
+    Configs default to Codex/GPT-6.2 Sol; Claude Code remains available by
     setting ``provider: "claude"``.
 
     Parameters
@@ -109,7 +114,8 @@ class TeacherClient:
         prompt:
             The user-turn text to send.
         tools:
-            Optional list of allowed tool names (maps to ``--allowedTools``).
+            Optional list of tool names. Claude Code gets only these tools
+            (``--tools``) and runs them without prompting (``--allowedTools``).
         json_schema:
             If provided, passed via ``--json-schema`` to constrain output.
         max_budget_usd:
@@ -224,7 +230,7 @@ class TeacherClient:
 
         if provider == "codex":
             codex_prompt = _format_prompt_for_schema(prompt, json_schema)
-            model = self.config.model or "gpt-5.6-sol"
+            model = self.config.model or "gpt-6.2-sol"
             effort = self.config.model_reasoning_effort or "medium"
             cmd = [
                 "codex",
@@ -264,7 +270,7 @@ class TeacherClient:
             cmd = [
                 *cli_cmd,
                 *model_args,
-                "-p", "-",  # read from stdin
+                "-p", _STDIN_PROMPT,  # the full prompt arrives on stdin
                 "--output-format", "json",
                 "--max-turns", str(max_turns),
                 "--max-budget-usd", f"{max_budget_usd:.2f}",
@@ -281,11 +287,14 @@ class TeacherClient:
             ]
 
         # Restrict tool usage: by default no tools (pure text generation)
-        # to prevent the model from trying to write files or use agents
+        # to prevent the model from trying to write files or use agents.
+        # ``--tools`` limits which tools exist; ``--allowedTools`` only
+        # auto-approves, so it alone never disabled anything.
         if tools:
-            cmd.extend(["--allowedTools", json.dumps(tools)])
+            tool_list = ",".join(tools)
+            cmd.extend(["--tools", tool_list, "--allowedTools", tool_list])
         else:
-            cmd.extend(["--allowedTools", ""])
+            cmd.extend(["--tools", ""])
 
         if json_schema:
             cmd.extend(["--json-schema", json.dumps(json_schema)])

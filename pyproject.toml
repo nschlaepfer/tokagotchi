@@ -1,39 +1,40 @@
 [project]
 name = "tokagotchi"
 version = "0.1.0"
-description = "Raise your own AI on a single GPU. Codex GPT-5.6 Sol evolves and trains a local Qwen3.6 27B via prompt evolution, distillation, and RL, with Claude Opus 5 kept as an optional provider."
+description = "Raise your own AI on a single GPU. Codex GPT-6.2 Sol evolves and trains a local Qwen3.8 27B via prompt evolution, distillation, and RL, with Claude Opus kept as an optional provider."
 requires-python = ">=3.11"
 dependencies = [
-    "openai>=1.0",           # Ollama/OpenAI-compatible client for local serving helpers
-    "pydantic>=2.0",         # Config & data models
+    "openai>=3.0",           # Ollama/OpenAI-compatible client (chat.completions)
     "pyyaml>=6.0",           # Config loading
-    "docker>=7.0",           # Docker container management
-    "rich>=13.0",            # Terminal output
-    "wandb>=0.16",           # Experiment tracking
-    "numpy>=1.26",           # Numerical ops
-    "jsonlines>=4.0",        # JSONL read/write
+    "docker>=7.1",           # Docker container management
+    "requests>=2.32",        # HTTP probes in the doctor and tests
+    "wandb>=0.19.9",         # Experiment tracking (string reinit modes)
     "aiohttp>=3.9",          # Async HTTP (Ollama health checks)
 ]
 
 [project.optional-dependencies]
 training = [
-    "torch>=2.4",
-    "transformers>=4.45",
-    "unsloth",              # Loop 2 SFT trainer and supported 4-bit loading path
-    "peft>=0.13",            # QLoRA adapters
-    "trl>=0.12",             # RL training (GRPO)
-    "accelerate>=0.34",      # Training utilities
-    "datasets>=3.0",         # Dataset handling
+    # Unsloth sets the upper bounds (torch, transformers, trl, datasets); these
+    # floors are the oldest versions with the APIs the code now uses.
+    "torch>=2.6",
+    "transformers>=5.2",     # native Qwen3.5-family models, dtype= argument
+    "unsloth>=2026.12.8",    # Loop 2 SFT trainer and 4-bit loading; Qwen3.8 support
+    "peft>=0.18",            # QLoRA adapters
+    "trl>=1.0",              # SFTConfig(max_length), SFTTrainer(processing_class)
+    "accelerate>=1.12",      # Training utilities
+    "datasets>=4.7",         # Dataset handling
 ]
 dev = [
-    "pytest>=8.0",
-    "ruff>=0.8",
+    "pytest>=9.0",
+    "ruff>=0.17",
 ]
 test = [
-    "pytest>=8.0",
+    "pytest>=9.0",
 ]
 dspy = [
-    "dspy-ai>=2.6",
+    # DSPy 3.5 changed ReAct, the LM interface and Ollama routing; the
+    # optional DSPy GEPA path is not ported yet, so stay below 3.5.
+    "dspy>=2.6,<3.5",
 ]
 
 [project.scripts]

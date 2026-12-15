@@ -8,7 +8,7 @@ Pipeline:
 
 Usage:
   python scripts/convert_to_ollama.py \
-    --base-model models/Qwen3.6-27B \
+    --base-model models/Qwen3.8-27B \
     --adapter-path data/checkpoints/adapter_500ex \
     --output-tag tokagotchi-v1 \
     --quantization q4_k_m
@@ -36,12 +36,11 @@ def merge_adapter(base_model: str, adapter_path: str, output_dir: str) -> str:
 
     logger.info("Merging adapter %s into %s", adapter_path, base_model)
 
-    tokenizer = AutoTokenizer.from_pretrained(base_model, trust_remote_code=True)
+    tokenizer = AutoTokenizer.from_pretrained(base_model)
     model = AutoModelForCausalLM.from_pretrained(
         base_model,
-        torch_dtype=torch.bfloat16,
+        dtype=torch.bfloat16,
         device_map="cpu",  # merge on CPU to save VRAM
-        trust_remote_code=True,
     )
 
     model = PeftModel.from_pretrained(model, adapter_path)

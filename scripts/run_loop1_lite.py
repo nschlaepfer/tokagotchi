@@ -50,12 +50,12 @@ logging.basicConfig(
 )
 logger = logging.getLogger("loop1_lite")
 
-MODEL_NAME = os.environ.get("TOKAGOTCHI_OLLAMA_MODEL", "qwen3.6:27b")
+MODEL_NAME = os.environ.get("TOKAGOTCHI_OLLAMA_MODEL", "qwen3.8:27b")
 OLLAMA_BASE = "http://localhost:11434/v1"
 TEACHER_PROVIDER = os.environ.get("TOKAGOTCHI_TEACHER_PROVIDER", "codex").lower()
-CODEX_MODEL = os.environ.get("TOKAGOTCHI_CODEX_MODEL", "gpt-5.6-sol")
+CODEX_MODEL = os.environ.get("TOKAGOTCHI_CODEX_MODEL", "gpt-6.2-sol")
 CODEX_EFFORT = os.environ.get("TOKAGOTCHI_CODEX_EFFORT", "medium")
-CLAUDE_MODEL = os.environ.get("TOKAGOTCHI_CLAUDE_MODEL", "claude-opus-5")
+CLAUDE_MODEL = os.environ.get("TOKAGOTCHI_CLAUDE_MODEL", "opus")
 CLAUDE_EFFORT = os.environ.get("TOKAGOTCHI_CLAUDE_EFFORT", "high")
 
 # Longest system prompt the lite loop accepts from the teacher.
@@ -228,7 +228,7 @@ def build_mutation_prompt(genome: PromptGenome, results: list[TaskResult]) -> st
 your reply and nobody can answer questions, so do not ask any. Do not inspect
 files or the repository; everything you need is below.
 
-You are optimizing a system prompt for a coding agent (Qwen3.6 27B).
+You are optimizing a system prompt for a coding agent (Qwen3.8 27B).
 The agent must use tools like [bash], [python], [read_file], [write_file], [sql], [api_call], [submit] to solve coding tasks.
 
 CURRENT SYSTEM PROMPT:

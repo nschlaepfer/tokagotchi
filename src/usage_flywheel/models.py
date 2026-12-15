@@ -45,7 +45,7 @@ class UsageTrace:
     redaction_report: dict[str, Any] = field(default_factory=dict)
     student_model: str = ""
     teacher_provider: str = "codex"
-    teacher_model: str = "gpt-5.6-sol"
+    teacher_model: str = "gpt-6.2-sol"
     student_output: str = ""
     student_status: str = "not_run"
     codex_output: str = ""

@@ -84,7 +84,7 @@ class MasterLoop:
         self.experiment_git: ExperimentGit | None = None
         self.eval_harness: EvalHarness | None = None
 
-        # Codex bridge for offloading diagnosis/review to GPT-5.6 Sol
+        # Codex bridge for offloading diagnosis/review to GPT-6.2 Sol
         self._codex: Any | None = None
         try:
             from src.infra.codex_bridge import CodexBridge
