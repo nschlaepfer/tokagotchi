@@ -459,6 +459,7 @@ class RLRunner:
 
         all_trajectories: list[list[Trajectory]] = []
         all_rewards: list[list[float]] = []
+        all_advantages: list[list[float]] = []
         total_filtered = 0
         total_generated = 0
 
@@ -501,13 +502,15 @@ class RLRunner:
                 self._completed_steps += 1
                 continue
 
-            # 4d. Compute GRPO advantages
+            # 4d. Compute GRPO advantages once per task group; the batch
+            # below uses exactly these values.
             advantages = self._tree_grpo.compute_grpo_advantages(
                 filtered_trajs, filtered_rewards
             )
 
             all_trajectories.append(filtered_trajs)
             all_rewards.append(filtered_rewards)
+            all_advantages.append(advantages)
             self._completed_steps += 1
 
         # 4e. Prepare training batch
@@ -520,11 +523,6 @@ class RLRunner:
                 "total_generated": total_generated,
                 "total_filtered": total_filtered,
             }
-
-        all_advantages = [
-            self._tree_grpo.compute_grpo_advantages(trajs, rews)
-            for trajs, rews in zip(all_trajectories, all_rewards)
-        ]
 
         batch = self._tree_grpo.prepare_training_batch(
             all_trajectories, all_advantages

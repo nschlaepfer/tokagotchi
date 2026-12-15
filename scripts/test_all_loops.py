@@ -1971,6 +1971,167 @@ def test_29_soft_prompt_loop():
     return "Selection, layout, composition, gating and Muon step OK"
 
 
+def test_30_loop3_advantages_reach_batch():
+    """Each task group's GRPO advantages are computed once and used in the batch."""
+    import asyncio
+    import tempfile
+    from types import SimpleNamespace
+
+    from src.config import Loop3Config
+    from src.loop3_rl.rl_runner import RLRunner
+
+    group_rewards = {"task-a": [1.0, 0.0, 0.5], "task-b": [0.2, 0.8]}
+
+    class FakeTreeGRPO:
+        def __init__(self):
+            self.advantage_calls = []
+            self.batch_args = None
+
+        async def generate_tree_rollouts(self, task, **_kwargs):
+            return [f"{task.task_id}-traj{i}" for i in range(len(group_rewards[task.task_id]))]
+
+        def compute_grpo_advantages(self, trajectories, rewards):
+            self.advantage_calls.append(list(rewards))
+            return [round(r * 10.0 + len(self.advantage_calls), 3) for r in rewards]
+
+        def prepare_training_batch(self, all_trajectories, all_advantages):
+            self.batch_args = (all_trajectories, all_advantages)
+            return {"advantages": all_advantages}
+
+    with tempfile.TemporaryDirectory() as tmp:
+        runner = RLRunner(Loop3Config(), output_dir=tmp)
+        fake = FakeTreeGRPO()
+        runner._tree_grpo = fake
+        runner._filter = SimpleNamespace(filter_batch=lambda trajs, rews: (trajs, rews))
+
+        async def fake_rewards(trajectories, task, *_args):
+            return list(group_rewards[task.task_id])
+
+        async def fake_training_step(batch, config):
+            return 0.25
+
+        runner._compute_rewards = fake_rewards
+        runner._training_step = fake_training_step
+
+        tasks = [SimpleNamespace(task_id="task-a"), SimpleNamespace(task_id="task-b")]
+        metrics = asyncio.run(
+            runner._run_epoch(
+                epoch=0,
+                tasks=tasks,
+                base_model_path="unused",
+                rollout_server=None,
+                arena_manager=None,
+                teacher_client=None,
+                config=Loop3Config(),
+                genome=None,
+            )
+        )
+
+    assert metrics["status"] == "completed", metrics
+    assert len(fake.advantage_calls) == 2, (
+        f"Advantages should be computed once per task group, got {len(fake.advantage_calls)} calls"
+    )
+    _, batch_advantages = fake.batch_args
+    assert batch_advantages == [[11.0, 1.0, 6.0], [4.0, 10.0]], batch_advantages
+    expected_mean = round(sum(sum(g) for g in batch_advantages) / 5, 4)
+    assert metrics["advantage_mean"] == expected_mean, metrics
+    return "Advantages computed once per group and passed to the batch and metrics"
+
+
+def test_31_dspy_metric_feedback():
+    """GEPA gets the metric's feedback text when it asks about one predictor."""
+    import importlib
+    import types
+
+    stubbed = False
+    try:
+        import dspy  # noqa: F401
+    except ImportError:
+        stub = types.ModuleType("dspy")
+
+        class _Record(dict):
+            def __init__(self, **kwargs):
+                super().__init__(**kwargs)
+                self.__dict__.update(kwargs)
+
+            def with_inputs(self, *_keys):
+                return self
+
+        stub.Prediction = _Record
+        stub.Example = _Record
+        sys.modules["dspy"] = stub
+        stubbed = True
+
+    try:
+        import dspy
+
+        metric = importlib.import_module("src.loop1_gepa.dspy_metric")
+
+        class Gold(dict):
+            _task_spec = None
+
+        gold = Gold(task_description="Count the lines in data.txt")
+        pred = dspy.Prediction(solution="There are 42 lines in data.txt.")
+
+        class FakeArena:
+            def __init__(self):
+                self.destroyed = []
+
+            def create_container(self, task_spec):
+                return "sandbox-1"
+
+            def destroy_container(self, sandbox_id):
+                self.destroyed.append(sandbox_id)
+
+        arena = FakeArena()
+        saved = {
+            name: getattr(metric, name)
+            for name in (
+                "_write_solution_files", "_run_tests", "_check_expected_output",
+                "_assess_format_compliance", "set_tool_context", "_arena_manager",
+            )
+        }
+        try:
+            metric.set_arena_manager(arena)
+
+            # No TaskSpec: plain float for evaluation, score plus feedback for GEPA.
+            plain = metric.arena_metric(gold, pred)
+            assert isinstance(plain, float) and plain == 0.3, plain
+            rich = metric.arena_metric(gold, pred, None, "agent", None)
+            assert rich["score"] == 0.3 and "No test commands" in rich["feedback"], rich
+
+            # Sandbox path with one failing test: feedback names the failure.
+            metric.set_tool_context = lambda *_a: None
+            metric._write_solution_files = lambda *_a: None
+            metric._run_tests = lambda *_a: [
+                {"command": "test -s result.txt", "passed": False, "exit_code": 1, "stderr": "empty"}
+            ]
+            metric._check_expected_output = lambda *_a: False
+            metric._assess_format_compliance = lambda *_a: 0.0
+
+            class GoldWithSpec(dict):
+                _task_spec = object()
+
+            gold_spec = GoldWithSpec(task_description="Write the answer to result.txt")
+            score_only = metric.arena_metric(gold_spec, pred)
+            assert isinstance(score_only, float), score_only
+            with_feedback = metric.arena_metric(gold_spec, pred, None, "agent", None)
+            assert with_feedback["score"] == score_only, (with_feedback, score_only)
+            assert "FAILED test: test -s result.txt" in with_feedback["feedback"], with_feedback
+            assert "FORMAT ISSUE" in with_feedback["feedback"], with_feedback
+            assert arena.destroyed == ["sandbox-1", "sandbox-1"], arena.destroyed
+        finally:
+            for name, value in saved.items():
+                setattr(metric, name, value)
+    finally:
+        if stubbed:
+            for name in ("dspy", "src.loop1_gepa.dspy_metric", "src.loop1_gepa.dspy_tools"):
+                sys.modules.pop(name, None)
+
+    suffix = " (dspy not installed; used a stand-in Prediction)" if stubbed else ""
+    return "Metric returns feedback to GEPA and a float otherwise" + suffix
+
+
 # ===================================================================
 # Main
 # ===================================================================
@@ -2027,6 +2188,8 @@ def main():
         ("Test 28: Tokagotchi doctor", test_27_tokagotchi_doctor),
         ("Test 29: Loop 1 mutation validation", test_28_loop1_mutation_validation),
         ("Test 30: Soft-prompt loop (CPU)", test_29_soft_prompt_loop),
+        ("Test 31: Loop 3 advantages reach the batch", test_30_loop3_advantages_reach_batch),
+        ("Test 32: DSPy metric feedback", test_31_dspy_metric_feedback),
     ]
 
     for name, func in tests:
