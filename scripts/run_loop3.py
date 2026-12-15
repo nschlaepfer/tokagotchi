@@ -24,7 +24,7 @@ if str(_project_root) not in sys.path:
 from src.arena.docker_manager import create_arena_manager
 from src.config import MasterConfig, load_config
 from src.curriculum.sec_engine import SECEngine
-from src.infra.vllm_server import VLLMServer
+from src.infra.llm_server import LLMServer
 from src.infra.vram_scheduler import VRAMScheduler
 from src.loop3_rl import RLRunner
 from src.orchestrator.budget_tracker import BudgetTracker
@@ -92,8 +92,8 @@ async def main(args: argparse.Namespace) -> None:
         persist_path=data_dir / "budget_state.json",
     )
     teacher_client = TeacherClient(config=cfg.teacher, budget_tracker=budget_tracker)
-    vllm_server = VLLMServer(cfg.model)
-    vram_scheduler = VRAMScheduler(vllm_server)
+    llm_server = LLMServer(cfg.model)
+    vram_scheduler = VRAMScheduler(llm_server)
 
     # Arena sandbox: fail closed unless unsafe host execution is explicit.
     use_docker = None
@@ -139,7 +139,7 @@ async def main(args: argparse.Namespace) -> None:
         result = await rl_runner.run_overnight(
             config=cfg.loop3,
             vram_scheduler=vram_scheduler,
-            vllm_server=vllm_server,
+            llm_server=llm_server,
             arena_manager=arena_manager,
             teacher_client=teacher_client,
             curriculum_engine=curriculum,

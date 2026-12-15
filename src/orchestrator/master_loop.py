@@ -19,14 +19,13 @@ from pathlib import Path
 from typing import Any
 
 from src.arena.docker_manager import create_arena_manager
-from src.config import MasterConfig, load_config
+from src.config import MasterConfig
 from src.curriculum.sec_engine import SECEngine
 from src.infra.eval_harness import EvalHarness
-from src.infra.vllm_server import VLLMServer
+from src.infra.llm_server import LLMServer
 from src.infra.vram_scheduler import VRAMScheduler
 from src.loop1_gepa import GEPAEngine, create_seed_genome, load_population
 from src.loop2_distill import (
-    MentorSession,
     PendingBuffer,
     SFTLauncher,
     TraceCollector,
@@ -77,7 +76,7 @@ class MasterLoop:
         # Subsystems (initialized in _init_subsystems)
         self.budget_tracker: BudgetTracker | None = None
         self.teacher_client: TeacherClient | None = None
-        self.vllm_server: VLLMServer | None = None
+        self.llm_server: LLMServer | None = None
         self.vram_scheduler: VRAMScheduler | None = None
         self.arena_manager: Any | None = None  # DockerManager or SubprocessManager
         self.curriculum: SECEngine | None = None
@@ -195,11 +194,11 @@ class MasterLoop:
             budget_tracker=self.budget_tracker,
         )
 
-        # Ollama-backed LLM server (VLLMServer name kept for compatibility)
-        self.vllm_server = VLLMServer(cfg.model)
+        # Ollama-backed LLM server (LLMServer name kept for compatibility)
+        self.llm_server = LLMServer(cfg.model)
 
         # VRAM scheduler
-        self.vram_scheduler = VRAMScheduler(self.vllm_server)
+        self.vram_scheduler = VRAMScheduler(self.llm_server)
 
         # Arena is fail-closed: Docker is required unless unsafe host execution
         # is explicitly enabled in config.safety.
@@ -242,7 +241,7 @@ class MasterLoop:
             self._gepa_engine = DspyGEPAEngine(
                 config=cfg,
                 teacher_client=self.teacher_client,
-                vllm_server=self.vllm_server,
+                llm_server=self.llm_server,
                 arena_manager=self.arena_manager,
                 tasks=loop1_tasks,
                 data_dir=data_dir / "loop1_gepa",
@@ -252,7 +251,7 @@ class MasterLoop:
             self._gepa_engine = GEPAEngine(
                 config=cfg,
                 teacher_client=self.teacher_client,
-                vllm_server=self.vllm_server,
+                llm_server=self.llm_server,
                 arena_manager=self.arena_manager,
                 tasks=loop1_tasks,
                 data_dir=data_dir,
@@ -355,7 +354,7 @@ class MasterLoop:
         assert self._trace_collector is not None
         assert self._sft_launcher is not None
         assert self.vram_scheduler is not None
-        assert self.vllm_server is not None
+        assert self.llm_server is not None
 
         self._loop_status["loop2_distill"] = "monitoring"
         logger.info("Loop 2 (distillation) started — monitoring buffer")
@@ -413,7 +412,7 @@ class MasterLoop:
                                 quantization="q4_k_m",
                             )
                             self.config.model.name = ollama_name
-                            self.vllm_server.config.name = ollama_name
+                            self.llm_server.config.name = ollama_name
                             self._metrics["serving_model"] = ollama_name
                             logger.info("Loop 2: Serving updated model %s", ollama_name)
                             self._pending_buffer.clear()
@@ -571,7 +570,7 @@ class MasterLoop:
         assert self._trace_collector is not None
         assert self._trace_surgeon is not None
         assert self._pending_buffer is not None
-        assert self.vllm_server is not None
+        assert self.llm_server is not None
         assert self.arena_manager is not None
         assert self.teacher_client is not None
 
@@ -589,7 +588,7 @@ class MasterLoop:
         trajectories = await self._trace_collector.collect_rollouts(
             tasks=tasks,
             n_per_task=1,
-            vllm_server=self.vllm_server,
+            llm_server=self.llm_server,
             arena_manager=self.arena_manager,
             genome=self._best_genome,
         )
@@ -608,7 +607,7 @@ class MasterLoop:
                 if self._sdpo_reevaluator is not None and self._best_genome is not None:
                     try:
                         pairs = await self._sdpo_reevaluator.reevaluate(
-                            traj, self.vllm_server, self._best_genome,
+                            traj, self.llm_server, self._best_genome,
                         )
                         if pairs:
                             examples = self._sdpo_reevaluator.generate_training_examples(
@@ -707,7 +706,7 @@ class MasterLoop:
                         result = await self._rl_runner.run_overnight(
                             config=self.config.loop3,
                             vram_scheduler=self.vram_scheduler,
-                            vllm_server=self.vllm_server,
+                            llm_server=self.llm_server,
                             arena_manager=self.arena_manager,
                             teacher_client=self.teacher_client,
                             curriculum_engine=self.curriculum,
@@ -818,7 +817,7 @@ class MasterLoop:
 
                     result = await self.eval_harness.run_evaluation(
                         tasks=tasks,
-                        vllm_server=self.vllm_server,
+                        llm_server=self.llm_server,
                         arena_manager=self.arena_manager,
                         genome=self._best_genome,
                     )
@@ -1066,7 +1065,7 @@ class MasterLoop:
             await asyncio.gather(*self._tasks, return_exceptions=True)
 
         # Stop local LLM server
-        if self.vllm_server:
-            await self.vllm_server.stop()
+        if self.llm_server:
+            await self.llm_server.stop()
 
         logger.info("MasterLoop shutdown complete")

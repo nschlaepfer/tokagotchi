@@ -25,9 +25,6 @@ training = [
     "accelerate>=0.34",      # Training utilities
     "datasets>=3.0",         # Dataset handling
 ]
-serving = [
-    "vllm>=0.6",             # LLM serving
-]
 dev = [
     "pytest>=8.0",
     "ruff>=0.8",

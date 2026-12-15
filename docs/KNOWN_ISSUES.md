@@ -140,7 +140,7 @@ With `num_ctx=2048`, the local smoke test returned the expected `TOKA_QWEN_OK` r
 
 - `config/master.yaml` — Sets `model.ollama_num_ctx` and `usage_flywheel.student_num_ctx` to 2048
 - `src/usage_flywheel/flywheel.py` — Sends bounded local student requests
-- `src/infra/vllm_server.py` — Uses bounded warmup requests
+- `src/infra/llm_server.py` — Uses bounded warmup requests
 
 ---
 
@@ -155,11 +155,11 @@ With `num_ctx=2048`, the local smoke test returned the expected `TOKA_QWEN_OK` r
 
 ### Workaround
 
-`VLLMServer.stop()` now retries up to 3 times with 3-second waits, checking nvidia-smi after each attempt. Proceeds when free VRAM exceeds 30,000 MiB.
+`LLMServer.stop()` now retries up to 3 times with 3-second waits, checking nvidia-smi after each attempt. Proceeds when free VRAM exceeds 30,000 MiB.
 
 ### Files Affected
 
-- `src/infra/vllm_server.py` — Retry loop with GPU memory verification
+- `src/infra/llm_server.py` — Retry loop with GPU memory verification
 
 ---
 
@@ -174,9 +174,9 @@ Some Qwen thinking-first variants cannot produce reliable `content` with `think:
 
 ### Fix
 
-`VLLMServer.chat_completion()` defaults to `think=True`. The model puts reasoning in the `thinking` field and the actual action in `content`.
+`LLMServer.chat_completion()` defaults to `think=True`. The model puts reasoning in the `thinking` field and the actual action in `content`.
 
 ### Files Affected
 
-- `src/infra/vllm_server.py` — Default `think=True`
+- `src/infra/llm_server.py` — Default `think=True`
 - `src/arena/game.py` — Action parser strips `<think>` blocks and orphaned `</think>` tags

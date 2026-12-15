@@ -10,10 +10,8 @@ from __future__ import annotations
 import json
 import logging
 import uuid
-from dataclasses import asdict
 from typing import Any
 
-from src.config import TeacherConfig
 from src.models import TaskSpec, TaskType
 from src.orchestrator.teacher_client import TeacherClient
 

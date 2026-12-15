@@ -26,10 +26,6 @@ class ModelConfig:
     hf_model_path_27b: str = "models/Qwen3.6-27B"
     # Larger sparse coding model for later scale-up on machines with enough headroom.
     hf_model_path_35b_a3b: str = "models/Qwen3.6-35B-A3B"
-    # Legacy vLLM fields (kept for backward compat)
-    vllm_gpu_memory_utilization: float = 0.50
-    vllm_port: int = 11434
-    vllm_host: str = "localhost"
 
 
 @dataclass
@@ -88,7 +84,7 @@ class Loop1Config:
     elite_size: int = 5
     max_prompt_length: int = 4000
     # DSPy GEPA integration
-    use_dspy_gepa: bool = True
+    use_dspy_gepa: bool = False  # matches config/loop1_gepa.yaml; needs the optional dspy extra
     dspy_num_threads: int = 4
     dspy_max_metric_calls: int = 150
 

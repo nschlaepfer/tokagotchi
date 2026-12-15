@@ -46,7 +46,7 @@ class DspyGEPAEngine:
         Full merged config.
     teacher_client : Any
         TeacherClient instance (used for budget tracking, not direct calls).
-    vllm_server : Any
+    llm_server : Any
         LLMServer instance (for model name and endpoint info).
     arena_manager : Any
         DockerManager or SubprocessManager for sandbox execution.
@@ -60,14 +60,14 @@ class DspyGEPAEngine:
         self,
         config: MasterConfig,
         teacher_client: Any,
-        vllm_server: Any,
+        llm_server: Any,
         arena_manager: Any,
         tasks: list[TaskSpec],
         data_dir: Path | str,
     ) -> None:
         self.config = config
         self.teacher_client = teacher_client
-        self.vllm_server = vllm_server
+        self.llm_server = llm_server
         self.arena_manager = arena_manager
         self.tasks = tasks
         self.data_dir = Path(data_dir)

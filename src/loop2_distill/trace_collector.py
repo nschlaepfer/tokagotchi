@@ -8,16 +8,12 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from dataclasses import asdict
 from typing import Any
 
 from src.models import (
-    ActionType,
     PromptGenome,
-    StepRecord,
     TaskSpec,
     Trajectory,
-    TraceAnalysis,
 )
 from src.arena.game import AgentArenaGame
 
@@ -68,7 +64,7 @@ class TraceCollector:
         self,
         tasks: list[TaskSpec],
         n_per_task: int,
-        vllm_server: Any,
+        llm_server: Any,
         arena_manager: Any,
         genome: PromptGenome,
     ) -> list[Trajectory]:
@@ -80,8 +76,8 @@ class TraceCollector:
             List of task specifications to evaluate.
         n_per_task:
             Number of rollouts per task.
-        vllm_server:
-            A running VLLMServer instance for Qwen inference.
+        llm_server:
+            A running LLMServer instance for Qwen inference.
         arena_manager:
             DockerManager instance for container management.
         genome:
@@ -111,7 +107,7 @@ class TraceCollector:
         async def _run_one(task: TaskSpec, rollout_idx: int) -> Trajectory | None:
             async with semaphore:
                 return await self._execute_rollout(
-                    task, vllm_server, arena_manager, genome,
+                    task, llm_server, arena_manager, genome,
                 )
 
         coros = [_run_one(task, idx) for task, idx in work_items]
@@ -251,14 +247,14 @@ class TraceCollector:
     async def _execute_rollout(
         self,
         task: TaskSpec,
-        vllm_server: Any,
+        llm_server: Any,
         arena_manager: Any,
         genome: PromptGenome,
     ) -> Trajectory:
         """Execute a single rollout of Qwen on a task.
 
         Uses AgentArenaGame for the episode and drives Qwen via the
-        vLLM chat completion API.
+        OpenAI-compatible chat completion API served by Ollama.
         """
         game = AgentArenaGame(arena_mgr=arena_manager)
 
@@ -274,7 +270,7 @@ class TraceCollector:
             timed_out = False
             try:
                 timed_out = await asyncio.wait_for(
-                    self._run_episode_loop(game, messages, vllm_server),
+                    self._run_episode_loop(game, messages, llm_server),
                     timeout=self.timeout_seconds,
                 )
             except asyncio.TimeoutError:
@@ -287,7 +283,7 @@ class TraceCollector:
 
             trajectory = game.get_trajectory()
             await game.judge_current(trajectory)
-            trajectory.model_id = vllm_server.config.name
+            trajectory.model_id = llm_server.config.name
             trajectory.prompt_genome_id = genome.genome_id
 
             return trajectory
@@ -296,7 +292,7 @@ class TraceCollector:
         self,
         game: AgentArenaGame,
         messages: list[dict[str, str]],
-        vllm_server: Any,
+        llm_server: Any,
     ) -> bool:
         """Drive the agent loop until done or tool call limit.
 
@@ -305,8 +301,8 @@ class TraceCollector:
         max_iterations = 50  # Safety cap
 
         for _ in range(max_iterations):
-            # Get Qwen's next action via vLLM
-            completion = await vllm_server.chat_completion(
+            # Get Qwen's next action from the LLM server
+            completion = await llm_server.chat_completion(
                 messages=messages,
                 temperature=0.7,
                 max_tokens=2048,

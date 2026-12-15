@@ -27,7 +27,7 @@ from src.config import MasterConfig, load_config
 from src.arena.docker_manager import create_arena_manager
 from src.curriculum.sec_engine import SECEngine
 from src.infra.eval_harness import EvalHarness
-from src.infra.vllm_server import VLLMServer
+from src.infra.llm_server import LLMServer
 from src.infra.vram_scheduler import VRAMScheduler
 from src.loop1_gepa import create_seed_genome, load_population
 from src.loop2_distill import PendingBuffer, SFTLauncher, TraceCollector, TraceSurgeon
@@ -95,8 +95,8 @@ async def main(args: argparse.Namespace) -> None:
         persist_path=data_dir / "budget_state.json",
     )
     teacher_client = TeacherClient(config=cfg.teacher, budget_tracker=budget_tracker)
-    vllm_server = VLLMServer(cfg.model)
-    vram_scheduler = VRAMScheduler(vllm_server)
+    llm_server = LLMServer(cfg.model)
+    vram_scheduler = VRAMScheduler(llm_server)
 
     # Arena sandbox: fail closed unless unsafe host execution is explicit.
     use_docker = None  # auto-detect
@@ -154,7 +154,7 @@ async def main(args: argparse.Namespace) -> None:
             trajectories = await trace_collector.collect_rollouts(
                 tasks=tasks,
                 n_per_task=1,
-                vllm_server=vllm_server,
+                llm_server=llm_server,
                 arena_manager=arena_manager,
                 genome=genome,
             )
@@ -238,7 +238,7 @@ async def main(args: argparse.Namespace) -> None:
                             merged_output_path=merged_path,
                         )
                         cfg.model.name = deployed_tag
-                        vllm_server.config.name = deployed_tag
+                        llm_server.config.name = deployed_tag
                         print(
                             f"\nSFT training complete. Checkpoint: {checkpoint}\n"
                             f"Deployed merged model to Ollama tag: {deployed_tag}"
@@ -264,7 +264,7 @@ async def main(args: argparse.Namespace) -> None:
         print("=" * 60)
 
     finally:
-        await vllm_server.stop()
+        await llm_server.stop()
 
 
 if __name__ == "__main__":

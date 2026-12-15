@@ -14,14 +14,9 @@ from pathlib import Path
 from typing import Any
 
 from src.models import (
-    Trajectory,
-    TraceAnalysis,
     TaskSpec,
-    StepRecord,
-    ActionType,
     PromptGenome,
 )
-from src.orchestrator.teacher_client import TeacherClient
 from src.config import Loop2Config
 
 logger = logging.getLogger(__name__)
@@ -74,11 +69,9 @@ class SFTLauncher:
             Path to the saved LoRA adapter directory.
         """
         # Lazy imports — fix tqdm stderr crash on Windows background processes
-        import io, os, sys
+        import os, sys
         if not hasattr(sys.stderr, 'fileno') or not sys.stderr.isatty():
             os.environ["TQDM_DISABLE"] = "1"
-        import torch
-        from datasets import Dataset
         from unsloth import FastModel
         from trl import SFTTrainer, SFTConfig
 
@@ -307,9 +300,6 @@ class SFTLauncher:
         if not export_script.exists():
             raise FileNotFoundError(f"Export script not found: {export_script}")
 
-        # Use C: drive for the merged safetensors — E: is too full with pagefile
-        output_dir = "C:/temp/tokagotchi_export"
-
         logger.info(
             "Exporting to Ollama (subprocess): adapter=%s, quant=%s, tag=%s",
             adapter_path, quantization, ollama_model_name,
@@ -516,14 +506,14 @@ class SFTLauncher:
         self,
         checkpoint_path: str,
         eval_tasks: list[TaskSpec],
-        vllm_server: Any | None = None,
+        llm_server: Any | None = None,
         arena_manager: Any | None = None,
         genome: PromptGenome | None = None,
     ) -> dict[str, Any]:
         """Quick validation of a new checkpoint against evaluation tasks.
 
         Runs a small number of tasks and returns success rate comparison
-        metrics. If vllm_server and arena_manager are not provided,
+        metrics. If llm_server and arena_manager are not provided,
         performs a dry-run validation (tokenizer load and generation test).
 
         Parameters
@@ -532,8 +522,8 @@ class SFTLauncher:
             Path to the model checkpoint to validate.
         eval_tasks:
             Tasks to evaluate on.
-        vllm_server:
-            Optional VLLMServer for full evaluation.
+        llm_server:
+            Optional LLMServer for full evaluation.
         arena_manager:
             Optional DockerManager for full evaluation.
         genome:
@@ -552,9 +542,9 @@ class SFTLauncher:
         )
 
         # If full evaluation infrastructure is available, use it
-        if vllm_server is not None and arena_manager is not None:
+        if llm_server is not None and arena_manager is not None:
             return await self._full_validation(
-                checkpoint_path, eval_tasks, vllm_server, arena_manager, genome,
+                checkpoint_path, eval_tasks, llm_server, arena_manager, genome,
             )
 
         # Otherwise, do a minimal dry-run validation
@@ -600,7 +590,7 @@ class SFTLauncher:
         self,
         checkpoint_path: str,
         eval_tasks: list[TaskSpec],
-        vllm_server: Any,
+        llm_server: Any,
         arena_manager: Any,
         genome: PromptGenome | None,
     ) -> dict[str, Any]:
@@ -615,7 +605,7 @@ class SFTLauncher:
         trajectories = await collector.collect_rollouts(
             tasks=eval_tasks,
             n_per_task=1,
-            vllm_server=vllm_server,
+            llm_server=llm_server,
             arena_manager=arena_manager,
             genome=default_genome,
         )

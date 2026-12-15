@@ -37,7 +37,7 @@ class EvalHarness:
     async def run_evaluation(
         self,
         tasks: list[TaskSpec],
-        vllm_server: Any,
+        llm_server: Any,
         arena_manager: Any,
         genome: PromptGenome,
     ) -> EvalResult:
@@ -47,7 +47,7 @@ class EvalHarness:
         ----------
         tasks:
             Task specifications to run.
-        vllm_server:
+        llm_server:
             Running local LLM server instance for Qwen inference.
         arena_manager:
             DockerManager for arena containers.
@@ -103,7 +103,7 @@ class EvalHarness:
 
                     while not done and step_idx < 20:
                         # Get model response
-                        response = await vllm_server.chat_completion(
+                        response = await llm_server.chat_completion(
                             messages=messages,
                             temperature=0.2,
                             max_tokens=2048,

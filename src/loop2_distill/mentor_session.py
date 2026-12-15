@@ -11,16 +11,13 @@ import asyncio
 import json
 import logging
 import random
-from dataclasses import asdict
 from typing import Any
 
 from src.models import (
     ActionType,
     PromptGenome,
-    StepRecord,
     TaskSpec,
     Trajectory,
-    TraceAnalysis,
 )
 from src.orchestrator.teacher_client import TeacherClient
 from src.config import Loop2Config
@@ -57,7 +54,7 @@ class MentorSession:
     async def run_mentored_session(
         self,
         task: TaskSpec,
-        vllm_server: Any,
+        llm_server: Any,
         arena_manager: Any,
         teacher_client: TeacherClient,
         genome: PromptGenome,
@@ -73,8 +70,8 @@ class MentorSession:
         ----------
         task:
             The task for Qwen to attempt.
-        vllm_server:
-            A running VLLMServer for Qwen inference.
+        llm_server:
+            A running LLMServer for Qwen inference.
         arena_manager:
             DockerManager for container management.
         teacher_client:
@@ -141,7 +138,7 @@ class MentorSession:
                     recent_observations.clear()
 
                 # Get Qwen's next action
-                completion = await vllm_server.chat_completion(
+                completion = await llm_server.chat_completion(
                     messages=messages,
                     temperature=0.7,
                     max_tokens=2048,
@@ -165,7 +162,7 @@ class MentorSession:
 
             trajectory = game.get_trajectory()
             await game.judge_current(trajectory)
-            trajectory.model_id = vllm_server.config.name
+            trajectory.model_id = llm_server.config.name
             trajectory.prompt_genome_id = genome.genome_id
 
         logger.info(
@@ -281,7 +278,7 @@ class MentorSession:
     async def generate_batch(
         self,
         tasks: list[TaskSpec],
-        vllm_server: Any,
+        llm_server: Any,
         arena_manager: Any,
         teacher_client: TeacherClient,
         genome: PromptGenome,
@@ -295,8 +292,8 @@ class MentorSession:
         ----------
         tasks:
             Tasks to generate examples from.
-        vllm_server:
-            VLLMServer for Qwen inference (mentored sessions).
+        llm_server:
+            LLMServer for Qwen inference (mentored sessions).
         arena_manager:
             DockerManager for container management.
         teacher_client:
@@ -329,7 +326,7 @@ class MentorSession:
         # Run mentored sessions concurrently
         mentored_coros = [
             self.run_mentored_session(
-                task, vllm_server, arena_manager, teacher_client, genome,
+                task, llm_server, arena_manager, teacher_client, genome,
             )
             for task in mentored_tasks
         ]

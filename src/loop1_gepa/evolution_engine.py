@@ -17,9 +17,8 @@ from pathlib import Path
 from src.infra import wandb_tracker
 from typing import Any
 
-from src.arena.docker_manager import DockerManager
-from src.config import Loop1Config, MasterConfig, load_config
-from src.infra.vllm_server import VLLMServer
+from src.config import Loop1Config, MasterConfig
+from src.infra.llm_server import LLMServer
 from src.models import EvalResult, PromptGenome, TaskSpec
 from src.orchestrator.teacher_client import TeacherClient
 
@@ -84,7 +83,7 @@ class GEPAEngine:
         Master configuration (uses config.loop1 for GEPA-specific settings).
     teacher_client:
         Client for teacher-driven mutation proposals.
-    vllm_server:
+    llm_server:
         Local LLM server for Qwen inference during evaluation.
     arena_manager:
         Docker manager for arena containers.
@@ -98,7 +97,7 @@ class GEPAEngine:
         self,
         config: MasterConfig,
         teacher_client: TeacherClient,
-        vllm_server: VLLMServer,
+        llm_server: LLMServer,
         arena_manager: Any,
         tasks: list[TaskSpec] | None = None,
         data_dir: str | Path | None = None,
@@ -106,7 +105,7 @@ class GEPAEngine:
         self.config = config
         self.loop1_config: Loop1Config = config.loop1
         self.teacher_client = teacher_client
-        self.vllm_server = vllm_server
+        self.llm_server = llm_server
         self.arena_manager = arena_manager
         self.tasks = tasks or []
 
@@ -504,7 +503,7 @@ class GEPAEngine:
                 eval_result = await evaluate_genome(
                     genome,
                     eval_tasks,
-                    self.vllm_server,
+                    self.llm_server,
                     self.arena_manager,
                     max_concurrent=4,
                 )

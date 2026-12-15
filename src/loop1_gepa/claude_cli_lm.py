@@ -9,12 +9,9 @@ to analyze traces and propose mutations without a separate API key.
 
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
 import subprocess
-import sys
-import threading
 from pathlib import Path
 from typing import Any
 

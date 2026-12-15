@@ -7,13 +7,11 @@ of the agent's frontier.
 
 from __future__ import annotations
 
-import asyncio
 import logging
 import time
 from dataclasses import dataclass, field
 from typing import Any
 
-from src.config import ArenaConfig, MasterConfig, load_config
 from src.models import TaskSpec, TaskType
 from src.orchestrator.teacher_client import TeacherClient
 
@@ -110,7 +108,7 @@ class FrontierProber:
     async def probe_dimension(
         self,
         dimension: str,
-        vllm_server: Any,
+        llm_server: Any,
         arena_manager: Any,
     ) -> float:
         """Binary search for the difficulty where success drops below 50%.
@@ -119,11 +117,11 @@ class FrontierProber:
         ----------
         dimension:
             Capability dimension to probe (e.g. ``"code_debugging"``).
-        vllm_server:
-            The VLLMServer instance for running agent inference.
+        llm_server:
+            The LLMServer instance for running agent inference.
         arena_manager:
             Object that can run episodes. Must support an
-            ``async run_episode(task: TaskSpec, vllm_server) -> bool``
+            ``async run_episode(task: TaskSpec, llm_server) -> bool``
             method returning success/failure.
 
         Returns
@@ -166,7 +164,7 @@ class FrontierProber:
             successes = 0
             for task in tasks:
                 try:
-                    success = await arena_manager.run_episode(task, vllm_server)
+                    success = await arena_manager.run_episode(task, llm_server)
                     if success:
                         successes += 1
                 except Exception:
@@ -205,7 +203,7 @@ class FrontierProber:
 
     async def probe_all_dimensions(
         self,
-        vllm_server: Any,
+        llm_server: Any,
         arena_manager: Any,
     ) -> dict[str, float]:
         """Probe the capability frontier across all dimensions.
@@ -215,8 +213,8 @@ class FrontierProber:
 
         Parameters
         ----------
-        vllm_server:
-            The VLLMServer instance.
+        llm_server:
+            The LLMServer instance.
         arena_manager:
             The arena manager for running episodes.
 
@@ -230,7 +228,7 @@ class FrontierProber:
         for dimension in DIMENSIONS:
             try:
                 frontier = await self.probe_dimension(
-                    dimension, vllm_server, arena_manager
+                    dimension, llm_server, arena_manager
                 )
                 profile[dimension] = frontier
             except Exception:

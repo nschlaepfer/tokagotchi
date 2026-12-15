@@ -383,7 +383,6 @@ def test_07_gepa_lite():
 
     async def _run():
         from src.loop1_gepa.prompt_genome import create_seed_genome
-        from src.models import PromptGenome
 
         # Step 1: Create seed genome
         genome = create_seed_genome()

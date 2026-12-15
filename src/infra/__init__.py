@@ -1,7 +1,7 @@
 """Infrastructure modules for serving, scheduling, and evaluation.
 
 Exports are resolved lazily so lightweight helpers such as ``ollama_utils`` do
-not require optional OpenAI/vLLM dependencies at import time.
+not require the optional OpenAI client at import time.
 """
 
 from __future__ import annotations
@@ -10,7 +10,7 @@ from typing import Any
 
 __all__ = [
     "EvalHarness",
-    "VLLMServer",
+    "LLMServer",
     "VRAMScheduler",
 ]
 
@@ -20,10 +20,10 @@ def __getattr__(name: str) -> Any:
         from src.infra.eval_harness import EvalHarness
 
         return EvalHarness
-    if name == "VLLMServer":
-        from src.infra.vllm_server import VLLMServer
+    if name in ("LLMServer", "VLLMServer"):
+        from src.infra.llm_server import LLMServer
 
-        return VLLMServer
+        return LLMServer
     if name == "VRAMScheduler":
         from src.infra.vram_scheduler import VRAMScheduler
 

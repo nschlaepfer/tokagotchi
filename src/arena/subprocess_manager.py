@@ -15,9 +15,7 @@ import shutil
 import signal
 import tempfile
 import uuid
-from dataclasses import dataclass, field
-from pathlib import Path
-from typing import Any
+from dataclasses import dataclass
 
 from src.arena.path_safety import local_workspace_path
 from src.models import TaskSpec

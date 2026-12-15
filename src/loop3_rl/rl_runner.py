@@ -204,7 +204,7 @@ class RLRunner:
         self,
         config: Loop3Config,
         vram_scheduler: Any,
-        vllm_server: Any,
+        llm_server: Any,
         arena_manager: Any,
         teacher_client: Any,
         curriculum_engine: Any,
@@ -227,7 +227,7 @@ class RLRunner:
            g. Log metrics.
         5. Evaluate the new checkpoint against held-out tasks.
         6. If improved: save as new best.  If regressed > 5%: rollback.
-        7. Enter serving phase (restart vLLM with new model).
+        7. Enter serving phase (restart the Ollama server with the new model).
         8. Return summary dict with all metrics.
 
         Parameters
@@ -236,8 +236,8 @@ class RLRunner:
             Loop 3 configuration (may override ``self.config``).
         vram_scheduler:
             VRAMScheduler for phase transitions.
-        vllm_server:
-            VLLMServer instance.
+        llm_server:
+            LLMServer instance.
         arena_manager:
             DockerManager for sandboxed execution.
         teacher_client:
@@ -260,12 +260,12 @@ class RLRunner:
 
         try:
             # Step 1: enter training phase
-            logger.info("Entering training phase (stopping vLLM)...")
+            logger.info("Entering training phase (stopping the LLM server)...")
             await vram_scheduler.enter_training_phase()
 
             # Step 2: load the trainable HF model plus any saved adapter
             base_model_path, adapter_path = await self._resolve_latest_checkpoint(
-                vllm_server
+                llm_server
             )
             logger.info(
                 "Base model for RL: %s (adapter=%s)",
@@ -377,7 +377,7 @@ class RLRunner:
         finally:
             self.unload_model()
             try:
-                logger.info("Entering serving phase (restarting vLLM)...")
+                logger.info("Entering serving phase (restarting the LLM server)...")
                 await vram_scheduler.enter_serving_phase()
             except Exception:
                 logger.exception("Failed to restore serving phase after RL run")
@@ -467,7 +467,7 @@ class RLRunner:
             try:
                 trajectories = await self._tree_grpo.generate_tree_rollouts(
                     task=task,
-                    vllm_server=rollout_server,
+                    llm_server=rollout_server,
                     arena_manager=arena_manager,
                     genome=genome,
                     config=config,
@@ -756,7 +756,7 @@ class RLRunner:
             try:
                 trajs = await self._tree_grpo.generate_tree_rollouts(
                     task=task,
-                    vllm_server=rollout_server,
+                    llm_server=rollout_server,
                     arena_manager=arena_manager,
                     genome=rollout_genome,
                     config=self.config,
@@ -774,9 +774,9 @@ class RLRunner:
     # Internal: checkpoint management
     # ------------------------------------------------------------------
 
-    async def _resolve_latest_checkpoint(self, vllm_server: Any) -> tuple[str, str | None]:
+    async def _resolve_latest_checkpoint(self, llm_server: Any) -> tuple[str, str | None]:
         """Resolve the HF base model and the latest available adapter."""
-        base_model_path = getattr(vllm_server.config, "hf_model_path", "") or vllm_server.config.name
+        base_model_path = getattr(llm_server.config, "hf_model_path", "") or llm_server.config.name
 
         candidates: list[Path] = []
         candidates.extend(sorted(self.output_dir.glob("rl_*"), key=lambda p: p.stat().st_mtime))
