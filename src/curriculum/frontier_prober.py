@@ -15,7 +15,7 @@ from typing import Any
 
 from src.config import ArenaConfig, MasterConfig, load_config
 from src.models import TaskSpec, TaskType
-from src.orchestrator.opus_client import OpusClient
+from src.orchestrator.teacher_client import TeacherClient
 
 logger = logging.getLogger(__name__)
 
@@ -77,7 +77,7 @@ class FrontierProber:
 
     Parameters
     ----------
-    opus_client:
+    teacher_client:
         Teacher client for generating probe tasks on the fly.
     cache_ttl:
         Time-to-live in seconds for cached probe results.
@@ -93,14 +93,14 @@ class FrontierProber:
 
     def __init__(
         self,
-        opus_client: OpusClient,
+        teacher_client: TeacherClient,
         *,
         cache_ttl: float = DEFAULT_CACHE_TTL_SECONDS,
         tolerance: float = DEFAULT_TOLERANCE,
         max_iterations: int = DEFAULT_MAX_ITERATIONS,
         trials_per_probe: int = DEFAULT_TRIALS_PER_PROBE,
     ) -> None:
-        self._opus = opus_client
+        self._teacher = teacher_client
         self._cache_ttl = cache_ttl
         self._tolerance = tolerance
         self._max_iterations = max_iterations
@@ -303,7 +303,7 @@ class FrontierProber:
             f"and test_commands for each task.\n"
         )
 
-        resp = await self._opus.query(
+        resp = await self._teacher.query(
             prompt,
             json_schema=schema,
             max_budget_usd=0.30,

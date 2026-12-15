@@ -142,7 +142,7 @@ def log_sdpo(
     num_pairs: int,
     num_steps_checked: int,
     avg_divergence: float = 0.0,
-    escalated_to_opus: bool = False,
+    escalated_to_teacher: bool = False,
 ) -> None:
     """Log an SDPO re-evaluation event."""
     if _run is None:
@@ -153,7 +153,7 @@ def log_sdpo(
             "sdpo/contrastive_pairs": num_pairs,
             "sdpo/steps_checked": num_steps_checked,
             "sdpo/avg_divergence": avg_divergence,
-            "sdpo/escalated_to_opus": int(escalated_to_opus),
+            "sdpo/escalated_to_opus": int(escalated_to_teacher),
         })
     except Exception:
         logger.debug("wandb log failed", exc_info=True)
@@ -163,7 +163,7 @@ def log_buffer_status(
     size: int,
     is_ready: bool,
     sdpo_examples: int = 0,
-    opus_examples: int = 0,
+    teacher_examples: int = 0,
 ) -> None:
     """Log pending buffer status."""
     if _run is None:
@@ -174,7 +174,7 @@ def log_buffer_status(
             "buffer/size": size,
             "buffer/is_ready": int(is_ready),
             "buffer/sdpo_examples": sdpo_examples,
-            "buffer/opus_examples": opus_examples,
+            "buffer/opus_examples": teacher_examples,
         })
     except Exception:
         logger.debug("wandb log failed", exc_info=True)
@@ -206,7 +206,7 @@ def log_training(
 def log_budget(
     hourly_usd: float,
     daily_usd: float,
-    opus_calls: int = 0,
+    teacher_calls: int = 0,
 ) -> None:
     """Log API budget usage."""
     if _run is None:
@@ -216,7 +216,7 @@ def log_budget(
         _run.log({
             "budget/hourly_usd": hourly_usd,
             "budget/daily_usd": daily_usd,
-            "budget/opus_calls": opus_calls,
+            "budget/opus_calls": teacher_calls,
         })
     except Exception:
         logger.debug("wandb log failed", exc_info=True)

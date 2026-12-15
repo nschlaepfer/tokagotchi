@@ -37,7 +37,7 @@ from src.loop3_rl import RLRunner
 from src.models import EvalResult, PromptGenome, TaskSpec
 from src.orchestrator.budget_tracker import BudgetTracker
 from src.orchestrator.experiment_git import ExperimentGit
-from src.orchestrator.opus_client import OpusClient
+from src.orchestrator.teacher_client import TeacherClient
 from src.orchestrator.safety_gates import (
     SafetyGateError,
     require_autonomous_rl_enabled,
@@ -76,7 +76,7 @@ class MasterLoop:
 
         # Subsystems (initialized in _init_subsystems)
         self.budget_tracker: BudgetTracker | None = None
-        self.opus_client: OpusClient | None = None
+        self.teacher_client: TeacherClient | None = None
         self.vllm_server: VLLMServer | None = None
         self.vram_scheduler: VRAMScheduler | None = None
         self.arena_manager: Any | None = None  # DockerManager or SubprocessManager
@@ -184,14 +184,14 @@ class MasterLoop:
 
         # Budget tracker
         self.budget_tracker = BudgetTracker(
-            hourly_limit_usd=cfg.opus.hourly_budget_usd,
-            daily_limit_usd=cfg.opus.daily_budget_usd,
+            hourly_limit_usd=cfg.teacher.hourly_budget_usd,
+            daily_limit_usd=cfg.teacher.daily_budget_usd,
             persist_path=data_dir / "budget_state.json",
         )
 
         # Teacher client (Codex by default, Claude optional)
-        self.opus_client = OpusClient(
-            config=cfg.opus,
+        self.teacher_client = TeacherClient(
+            config=cfg.teacher,
             budget_tracker=self.budget_tracker,
         )
 
@@ -241,7 +241,7 @@ class MasterLoop:
             from src.loop1_gepa.dspy_gepa_engine import DspyGEPAEngine
             self._gepa_engine = DspyGEPAEngine(
                 config=cfg,
-                opus_client=self.opus_client,
+                teacher_client=self.teacher_client,
                 vllm_server=self.vllm_server,
                 arena_manager=self.arena_manager,
                 tasks=loop1_tasks,
@@ -251,7 +251,7 @@ class MasterLoop:
         else:
             self._gepa_engine = GEPAEngine(
                 config=cfg,
-                opus_client=self.opus_client,
+                teacher_client=self.teacher_client,
                 vllm_server=self.vllm_server,
                 arena_manager=self.arena_manager,
                 tasks=loop1_tasks,
@@ -573,7 +573,7 @@ class MasterLoop:
         assert self._pending_buffer is not None
         assert self.vllm_server is not None
         assert self.arena_manager is not None
-        assert self.opus_client is not None
+        assert self.teacher_client is not None
 
         if self._best_genome is None:
             return
@@ -632,7 +632,7 @@ class MasterLoop:
                                 num_pairs=len(pairs),
                                 num_steps_checked=len(pairs),
                                 avg_divergence=avg_div,
-                                escalated_to_opus=False,
+                                escalated_to_teacher=False,
                             )
                     except Exception:
                         logger.exception("SDPO re-evaluation failed")
@@ -640,7 +640,7 @@ class MasterLoop:
                 # Teacher fallback: only if SDPO produced nothing
                 if not pairs:
                     try:
-                        analysis = await self.opus_client.correct_trace(traj)
+                        analysis = await self.teacher_client.correct_trace(traj)
                         if analysis and analysis.corrected_steps:
                             ex = self._trace_surgeon.generate_training_example(
                                 traj, analysis,
@@ -656,7 +656,7 @@ class MasterLoop:
                                     metadata={
                                         "task_type": task_type,
                                         "failure_mode": "teacher_corrected",
-                                        "source": self.config.opus.provider,
+                                        "source": self.config.teacher.provider,
                                         "difficulty": traj.task.difficulty if traj.task else 0.5,
                                     },
                                 )
@@ -709,7 +709,7 @@ class MasterLoop:
                             vram_scheduler=self.vram_scheduler,
                             vllm_server=self.vllm_server,
                             arena_manager=self.arena_manager,
-                            opus_client=self.opus_client,
+                            teacher_client=self.teacher_client,
                             curriculum_engine=self.curriculum,
                             genome=self._best_genome,
                         )
@@ -1023,7 +1023,7 @@ class MasterLoop:
         wandb_tracker.log_budget(
             hourly_usd=hourly_usd,
             daily_usd=daily_usd,
-            opus_calls=budget_summary.get("num_calls", 0),
+            teacher_calls=budget_summary.get("num_calls", 0),
         )
         wandb_tracker.log_pipeline_status(
             uptime_seconds=uptime,

@@ -22,7 +22,7 @@ from src.models import (
     Trajectory,
     TraceAnalysis,
 )
-from src.orchestrator.opus_client import OpusClient
+from src.orchestrator.teacher_client import TeacherClient
 from src.config import Loop2Config
 
 logger = logging.getLogger(__name__)
@@ -59,7 +59,7 @@ class MentorSession:
         task: TaskSpec,
         vllm_server: Any,
         arena_manager: Any,
-        opus_client: OpusClient,
+        teacher_client: TeacherClient,
         genome: PromptGenome,
     ) -> tuple[Trajectory, list[dict[str, Any]]]:
         """Run a mentored session: Qwen attempts the task with teacher hints when stuck.
@@ -77,7 +77,7 @@ class MentorSession:
             A running VLLMServer for Qwen inference.
         arena_manager:
             DockerManager for container management.
-        opus_client:
+        teacher_client:
             Teacher client for generating hints.
         genome:
             The PromptGenome providing the system prompt.
@@ -113,7 +113,7 @@ class MentorSession:
                 if is_stuck and hints_given < 5:
                     # Generate a hint from the teacher
                     hint = await self._generate_hint(
-                        task, messages, opus_client,
+                        task, messages, teacher_client,
                     )
                     hints_given += 1
 
@@ -185,7 +185,7 @@ class MentorSession:
     async def run_teacher_demo(
         self,
         task: TaskSpec,
-        opus_client: OpusClient,
+        teacher_client: TeacherClient,
     ) -> list[dict[str, Any]]:
         """Have the teacher solve a task completely, producing a full demonstration.
 
@@ -196,7 +196,7 @@ class MentorSession:
         ----------
         task:
             The task for the teacher to solve.
-        opus_client:
+        teacher_client:
             Teacher client for the demonstration.
 
         Returns
@@ -240,7 +240,7 @@ class MentorSession:
             f"## Test Commands\n{json.dumps(task.test_commands)}"
         )
 
-        resp = await opus_client.query(
+        resp = await teacher_client.query(
             prompt,
             json_schema=schema,
             max_budget_usd=0.50,
@@ -283,7 +283,7 @@ class MentorSession:
         tasks: list[TaskSpec],
         vllm_server: Any,
         arena_manager: Any,
-        opus_client: OpusClient,
+        teacher_client: TeacherClient,
         genome: PromptGenome,
     ) -> list[dict[str, Any]]:
         """Generate training examples using the 80/20 mentored/teacher split.
@@ -299,7 +299,7 @@ class MentorSession:
             VLLMServer for Qwen inference (mentored sessions).
         arena_manager:
             DockerManager for container management.
-        opus_client:
+        teacher_client:
             Teacher client for hints and demonstrations.
         genome:
             PromptGenome for Qwen's system prompt.
@@ -329,7 +329,7 @@ class MentorSession:
         # Run mentored sessions concurrently
         mentored_coros = [
             self.run_mentored_session(
-                task, vllm_server, arena_manager, opus_client, genome,
+                task, vllm_server, arena_manager, teacher_client, genome,
             )
             for task in mentored_tasks
         ]
@@ -346,7 +346,7 @@ class MentorSession:
 
         # Run teacher demos concurrently
         teacher_coros = [
-            self.run_teacher_demo(task, opus_client) for task in teacher_tasks
+            self.run_teacher_demo(task, teacher_client) for task in teacher_tasks
         ]
         teacher_results = await asyncio.gather(
             *teacher_coros, return_exceptions=True,
@@ -407,7 +407,7 @@ class MentorSession:
     async def _generate_hint(
         task: TaskSpec,
         conversation: list[dict[str, str]],
-        opus_client: OpusClient,
+        teacher_client: TeacherClient,
     ) -> str:
         """Ask the teacher for a hint (nudge, not a full answer).
 
@@ -428,7 +428,7 @@ class MentorSession:
             "Hint:"
         )
 
-        resp = await opus_client.query(
+        resp = await teacher_client.query(
             prompt,
             max_budget_usd=0.10,
             max_turns=1,

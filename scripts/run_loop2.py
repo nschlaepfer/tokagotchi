@@ -33,7 +33,7 @@ from src.loop1_gepa import create_seed_genome, load_population
 from src.loop2_distill import PendingBuffer, SFTLauncher, TraceCollector, TraceSurgeon
 from src.models import PromptGenome
 from src.orchestrator.budget_tracker import BudgetTracker
-from src.orchestrator.opus_client import OpusClient
+from src.orchestrator.teacher_client import TeacherClient
 from src.orchestrator.safety_gates import (
     SafetyGateError,
     require_autonomous_sft_enabled,
@@ -90,11 +90,11 @@ async def main(args: argparse.Namespace) -> None:
 
     # Initialise subsystems
     budget_tracker = BudgetTracker(
-        hourly_limit_usd=cfg.opus.hourly_budget_usd,
-        daily_limit_usd=cfg.opus.daily_budget_usd,
+        hourly_limit_usd=cfg.teacher.hourly_budget_usd,
+        daily_limit_usd=cfg.teacher.daily_budget_usd,
         persist_path=data_dir / "budget_state.json",
     )
-    opus_client = OpusClient(config=cfg.opus, budget_tracker=budget_tracker)
+    teacher_client = TeacherClient(config=cfg.teacher, budget_tracker=budget_tracker)
     vllm_server = VLLMServer(cfg.model)
     vram_scheduler = VRAMScheduler(vllm_server)
 
@@ -163,7 +163,7 @@ async def main(args: argparse.Namespace) -> None:
             n_corrected = 0
             for traj in trajectories:
                 if not traj.success:
-                    analysis = await opus_client.correct_trace(traj)
+                    analysis = await teacher_client.correct_trace(traj)
                     if analysis.corrected_steps:
                         example = trace_surgeon.generate_training_example(traj, analysis)
                         if example:
@@ -172,7 +172,7 @@ async def main(args: argparse.Namespace) -> None:
                                 metadata={
                                     "task_type": traj.task.task_type.value if traj.task else "unknown",
                                     "failure_mode": "teacher_corrected",
-                                    "source": cfg.opus.provider,
+                                    "source": cfg.teacher.provider,
                                     "difficulty": traj.task.difficulty if traj.task else 0.5,
                                 },
                             )

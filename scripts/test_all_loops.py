@@ -115,7 +115,7 @@ def test_00_imports():
     import src.evaluation.task_judge
     import src.infra.ollama_utils
     import src.orchestrator.budget_tracker
-    import src.orchestrator.opus_client
+    import src.orchestrator.teacher_client
     import src.orchestrator.safety_gates
     import src.usage_flywheel
     import src.usage_flywheel.codex_harness
@@ -137,15 +137,15 @@ def test_01_config_loading():
     cfg = load_config(PROJECT_ROOT / "config")
     assert isinstance(cfg, MasterConfig), f"Expected MasterConfig, got {type(cfg)}"
     assert cfg.model.ollama_port == 11434, f"Expected port 11434, got {cfg.model.ollama_port}"
-    assert cfg.opus.daily_budget_usd > 0, "Daily budget should be positive"
-    assert cfg.opus.provider == "codex", f"Expected default provider codex, got {cfg.opus.provider}"
-    assert cfg.opus.model == "gpt-5.6-sol", f"Expected GPT-5.6 Sol, got {cfg.opus.model}"
+    assert cfg.teacher.daily_budget_usd > 0, "Daily budget should be positive"
+    assert cfg.teacher.provider == "codex", f"Expected default provider codex, got {cfg.teacher.provider}"
+    assert cfg.teacher.model == "gpt-5.6-sol", f"Expected GPT-5.6 Sol, got {cfg.teacher.model}"
     assert cfg.usage_flywheel.enabled is True, "Usage flywheel should be enabled"
     assert cfg.usage_flywheel.codex_boost == "on_failure", cfg.usage_flywheel.codex_boost
     assert cfg.loop1.population_size > 0, "Population size should be positive"
     assert cfg.loop3.algorithm == "grpo", f"Expected grpo, got {cfg.loop3.algorithm}"
     assert len(cfg.loop1.pareto_objectives) >= 3, "Should have at least 3 pareto objectives"
-    return f"MasterConfig loaded: student={cfg.model.name}, teacher={cfg.opus.provider}/{cfg.opus.model}"
+    return f"MasterConfig loaded: student={cfg.model.name}, teacher={cfg.teacher.provider}/{cfg.teacher.model}"
 
 
 # ===================================================================
@@ -343,13 +343,13 @@ def test_05_budget_tracker():
 # ===================================================================
 
 def test_06_teacher_client():
-    """Verify OpusClient builds the default Codex command without calling a model."""
+    """Verify TeacherClient builds the default Codex command without calling a model."""
 
-    from src.orchestrator.opus_client import OpusClient
+    from src.orchestrator.teacher_client import TeacherClient
     from src.orchestrator.budget_tracker import BudgetTracker
-    from src.config import OpusConfig
+    from src.config import TeacherConfig
 
-    cfg = OpusConfig(
+    cfg = TeacherConfig(
         provider="codex",
         model="gpt-5.6-sol",
         model_reasoning_effort="medium",
@@ -359,7 +359,7 @@ def test_06_teacher_client():
         default_max_turns=1,
     )
     budget = BudgetTracker(hourly_limit_usd=2.0, daily_limit_usd=5.0)
-    client = OpusClient(config=cfg, budget_tracker=budget)
+    client = TeacherClient(config=cfg, budget_tracker=budget)
 
     cmd, stdin_text = client._build_command(
         "Return {\"status\":\"ok\"}",
@@ -439,16 +439,16 @@ def test_07_gepa_lite():
             ollama_ok = False
 
         # Step 3: Verify Codex teacher mutation command wiring without a remote call.
-        from src.orchestrator.opus_client import OpusClient
+        from src.orchestrator.teacher_client import TeacherClient
         from src.orchestrator.budget_tracker import BudgetTracker
 
         teacher_budget = BudgetTracker(hourly_limit_usd=2.0, daily_limit_usd=5.0)
-        teacher_client = OpusClient(config=cfg.opus, budget_tracker=teacher_budget)
+        teacher_client = TeacherClient(config=cfg.teacher, budget_tracker=teacher_budget)
         teacher_cmd, _ = teacher_client._build_command(
             f"Suggest one small improvement:\n\n{genome.system_prompt[:300]}",
             max_turns=1,
         )
-        teacher_ok = teacher_cmd[:2] == ["codex", "exec"] if cfg.opus.provider == "codex" else len(teacher_cmd) > 0
+        teacher_ok = teacher_cmd[:2] == ["codex", "exec"] if cfg.teacher.provider == "codex" else len(teacher_cmd) > 0
 
         if not ollama_ok and not teacher_ok:
             skip("Neither Ollama nor teacher command wiring available for GEPA lite test")
@@ -1716,6 +1716,117 @@ def test_27_tokagotchi_doctor():
     return "Doctor reports local readiness and keeps autonomy locked"
 
 
+def test_28_loop1_mutation_validation():
+    """Teacher chat replies must never become a Loop 1 genome."""
+    from src.loop1_gepa.mutation_validation import (
+        MutationRejected,
+        find_conversational_issues,
+        validate_mutation_payload,
+    )
+    from src.loop1_gepa.prompt_genome import create_seed_genome
+    from src.loop1_gepa.mutation_operators import propose_mutation
+    from src.models import EvalResult
+    from src.orchestrator.teacher_client import TeacherResponse
+
+    # The two "prompts" that ended up in the old loop1_results.json.
+    bad_replies = [
+        "I'd be happy to help optimize a system prompt for a Qwen 3.5 27B coding agent. "
+        "Could you share the current system prompt you want to optimize?",
+        "I've reviewed the codebase. The prompt is defined in run_loop1_lite.py (lines 273-296). "
+        "What specifically do you need help with?",
+    ]
+    for reply in bad_replies:
+        try:
+            validate_mutation_payload({"system_prompt": reply})
+        except MutationRejected as exc:
+            assert exc.issues, "Rejection should carry reasons"
+        else:
+            raise AssertionError(f"Chat reply was accepted as a prompt: {reply[:60]}")
+
+    # Non-JSON or empty teacher output arrives as {} from the client.
+    for payload in ({}, {"system_prompt": ""}, {"diagnosis": "only a diagnosis"}, "not a dict"):
+        try:
+            validate_mutation_payload(payload)  # type: ignore[arg-type]
+        except MutationRejected:
+            pass
+        else:
+            raise AssertionError(f"Empty payload was accepted: {payload!r}")
+
+    # Real prompts pass, including ones that tell the agent when to ask questions.
+    seed = create_seed_genome()
+    good_prompts = [
+        seed.system_prompt,
+        "You are a careful coding agent working inside a sandbox. Before acting, restate the task "
+        "in one sentence, plan which tools you will use, then run them one at a time and check each "
+        "result. If the task is ambiguous, ask the user one clarifying question. Finish with [submit].",
+    ]
+    for text in good_prompts:
+        assert not find_conversational_issues(text), find_conversational_issues(text)
+        assert validate_mutation_payload({"system_prompt": text})["system_prompt"] == text
+
+    too_long = {"system_prompt": "Use the tools step by step. " * 200}
+    try:
+        validate_mutation_payload(too_long, max_prompt_length=1000)
+    except MutationRejected as exc:
+        assert "system_prompt_too_long" in exc.issues
+    else:
+        raise AssertionError("Over-long prompt was accepted")
+
+    class _FakeTeacher:
+        def __init__(self, raw_json):
+            self.raw_json = raw_json
+
+        async def query(self, prompt, **kwargs):
+            return TeacherResponse(raw_json=self.raw_json, text=json.dumps(self.raw_json))
+
+    async def _run():
+        rejected = False
+        try:
+            await propose_mutation(_FakeTeacher({"system_prompt": bad_replies[0]}), seed, EvalResult())
+        except MutationRejected:
+            rejected = True
+        assert rejected, "Engine mutation path should raise MutationRejected on a chat reply"
+
+        good = {
+            "mutation_type": "add_constraint",
+            "diagnosis": "Agent forgets to submit.",
+            "system_prompt": good_prompts[1],
+            "mutation_rationale": "Make the submit step explicit.",
+        }
+        _, child = await propose_mutation(_FakeTeacher(good), seed, EvalResult())
+        assert child.system_prompt == good_prompts[1]
+        assert child.generation == seed.generation + 1
+
+        # The lite script keeps the parent genome when the reply is rejected.
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location(
+            "run_loop1_lite", PROJECT_ROOT / "scripts" / "run_loop1_lite.py"
+        )
+        lite = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = lite  # dataclasses look the module up by name
+        spec.loader.exec_module(lite)
+        parent = lite.PromptGenome(system_prompt=seed.system_prompt, generation=2)
+        kept, outcome = await lite.propose_mutation(
+            parent, [], _FakeTeacher({"system_prompt": bad_replies[1]})
+        )
+        assert kept is parent and outcome["status"] == "rejected", outcome
+        child_lite, outcome = await lite.propose_mutation(
+            parent,
+            [],
+            _FakeTeacher({
+                "diagnosis": "x",
+                "system_prompt": good_prompts[1],
+                "tool_instructions": "",
+                "cot_scaffold": "",
+            }),
+        )
+        assert outcome["status"] == "accepted" and child_lite.generation == 3
+
+    asyncio.run(_run())
+    return "Chat replies are rejected in both Loop 1 paths; real prompts pass"
+
+
 # ===================================================================
 # Main
 # ===================================================================
@@ -1770,6 +1881,7 @@ def main():
         ("Test 26: Strict benchmark loading", test_25_strict_benchmark_loading),
         ("Test 27: Docker proof runner dry run", test_26_docker_proof_runner_dry_run),
         ("Test 28: Tokagotchi doctor", test_27_tokagotchi_doctor),
+        ("Test 29: Loop 1 mutation validation", test_28_loop1_mutation_validation),
     ]
 
     for name, func in tests:

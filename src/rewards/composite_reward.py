@@ -12,7 +12,7 @@ from typing import Any
 
 from src.config import RewardWeights
 from src.models import RewardResult, TaskSpec, Trajectory
-from src.orchestrator.opus_client import OpusClient
+from src.orchestrator.teacher_client import TeacherClient
 from src.rewards.efficiency_penalty import compute_efficiency_penalty
 from src.rewards.outcome_reward import compute_outcome_reward
 from src.rewards.process_reward import (
@@ -59,7 +59,7 @@ class CompositeReward:
         task_spec: TaskSpec,
         container_id: str,
         docker_manager,
-        opus_client: OpusClient,
+        teacher_client: TeacherClient,
         use_process_reward: bool = False,
     ) -> RewardResult:
         """Compute the composite reward for a trajectory.
@@ -74,7 +74,7 @@ class CompositeReward:
             Docker container ID where the task ran.
         docker_manager:
             A :class:`DockerManager` instance for in-container verification.
-        opus_client:
+        teacher_client:
             A teacher client for the optional process reward call.
         use_process_reward:
             If ``True``, the teacher-based process reward is computed regardless
@@ -101,7 +101,7 @@ class CompositeReward:
 
         if use_process_reward:
             per_step_ratings = await compute_process_reward(
-                trajectory, task_spec, opus_client,
+                trajectory, task_spec, teacher_client,
             )
             process_score = average_process_score(per_step_ratings)
 

@@ -206,7 +206,7 @@ class RLRunner:
         vram_scheduler: Any,
         vllm_server: Any,
         arena_manager: Any,
-        opus_client: Any,
+        teacher_client: Any,
         curriculum_engine: Any,
         genome: Any | None = None,
     ) -> dict[str, Any]:
@@ -240,7 +240,7 @@ class RLRunner:
             VLLMServer instance.
         arena_manager:
             DockerManager for sandboxed execution.
-        opus_client:
+        teacher_client:
             Teacher client for process reward sampling.
         curriculum_engine:
             SECEngine for task sampling.
@@ -319,7 +319,7 @@ class RLRunner:
                     base_model_path=base_model_path,
                     rollout_server=rollout_server,
                     arena_manager=arena_manager,
-                    opus_client=opus_client,
+                    teacher_client=teacher_client,
                     config=config,
                     genome=genome or _get_default_genome(),
                 )
@@ -446,7 +446,7 @@ class RLRunner:
         base_model_path: str,
         rollout_server: Any,
         arena_manager: Any,
-        opus_client: Any,
+        teacher_client: Any,
         config: Loop3Config,
         genome: Any,
     ) -> dict[str, Any]:
@@ -485,7 +485,7 @@ class RLRunner:
 
             # 4b. Compute rewards
             rewards = await self._compute_rewards(
-                trajectories, task, arena_manager, opus_client
+                trajectories, task, arena_manager, teacher_client
             )
 
             # 4c. Filter degenerate trajectories
@@ -581,7 +581,7 @@ class RLRunner:
         trajectories: list[Trajectory],
         task: TaskSpec,
         arena_manager: Any,
-        opus_client: Any,
+        teacher_client: Any,
     ) -> list[float]:
         """Compute scalar rewards for a set of trajectories."""
         from src.rewards.composite_reward import CompositeReward
@@ -597,7 +597,7 @@ class RLRunner:
                     task_spec=task,
                     container_id="",  # container already closed; outcome-only
                     docker_manager=arena_manager,
-                    opus_client=opus_client,
+                    teacher_client=teacher_client,
                     use_process_reward=use_process,
                 )
                 rewards.append(result.composite)

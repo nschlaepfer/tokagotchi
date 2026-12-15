@@ -26,7 +26,7 @@ from src.infra.vllm_server import VLLMServer
 from src.infra.vram_scheduler import VRAMScheduler
 from src.loop1_gepa import GEPAEngine
 from src.orchestrator.budget_tracker import BudgetTracker
-from src.orchestrator.opus_client import OpusClient
+from src.orchestrator.teacher_client import TeacherClient
 
 logger = logging.getLogger("run_loop1")
 
@@ -104,11 +104,11 @@ async def main(args: argparse.Namespace) -> None:
 
     # Initialize subsystems
     budget_tracker = BudgetTracker(
-        hourly_limit_usd=cfg.opus.hourly_budget_usd,
-        daily_limit_usd=cfg.opus.daily_budget_usd,
+        hourly_limit_usd=cfg.teacher.hourly_budget_usd,
+        daily_limit_usd=cfg.teacher.daily_budget_usd,
         persist_path=data_dir / "budget_state.json",
     )
-    opus_client = OpusClient(config=cfg.opus, budget_tracker=budget_tracker)
+    teacher_client = TeacherClient(config=cfg.teacher, budget_tracker=budget_tracker)
     vllm_server = VLLMServer(cfg.model)
     use_docker = None
     if args.sandbox == "docker":
@@ -128,7 +128,7 @@ async def main(args: argparse.Namespace) -> None:
         # Create and run GEPA engine
         engine = GEPAEngine(
             config=cfg,
-            opus_client=opus_client,
+            teacher_client=teacher_client,
             vllm_server=vllm_server,
             arena_manager=arena_manager,
             tasks=tasks,

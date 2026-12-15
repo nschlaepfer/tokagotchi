@@ -10,7 +10,7 @@ curriculum:
 
   generation:
     batch_size: 10
-    opus_budget_per_batch: 3.0
+    teacher_budget_per_batch: 3.0
     task_types:
       - info_gathering
       - code_debugging

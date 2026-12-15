@@ -33,12 +33,13 @@ class ModelConfig:
 
 
 @dataclass
-class OpusConfig:
-    # Kept as "OpusConfig" for backward compatibility with the existing loops.
-    # Runtime default is Codex; set provider="claude" to use Claude Code/Opus.
+class TeacherConfig:
+    # Teacher model settings. Runtime default is Codex; set provider="claude"
+    # to route teacher calls through Claude Code instead.
     provider: str = "codex"
     daily_budget_usd: float = 50.0
     hourly_budget_usd: float = 10.0
+    # Path kept from the Opus-era name so existing session logs stay in place.
     session_dir: str = "./data/opus_sessions"
     model: str = "gpt-5.6-sol"
     model_reasoning_effort: str = "medium"
@@ -203,7 +204,7 @@ class UsageFlywheelConfig:
 @dataclass
 class MasterConfig:
     model: ModelConfig = field(default_factory=ModelConfig)
-    opus: OpusConfig = field(default_factory=OpusConfig)
+    teacher: TeacherConfig = field(default_factory=TeacherConfig)
     vram: VRAMConfig = field(default_factory=VRAMConfig)
     schedule: ScheduleConfig = field(default_factory=ScheduleConfig)
     loop1: Loop1Config = field(default_factory=Loop1Config)
@@ -215,6 +216,15 @@ class MasterConfig:
     codex: CodexConfig = field(default_factory=CodexConfig)
     usage_flywheel: UsageFlywheelConfig = field(default_factory=UsageFlywheelConfig)
     data_dir: str = "./data"
+
+    @property
+    def opus(self) -> TeacherConfig:
+        """Deprecated alias for :attr:`teacher` (old configs used ``opus:``)."""
+        return self.teacher
+
+
+# Deprecated alias kept so older imports keep working.
+OpusConfig = TeacherConfig
 
 
 def _merge_dicts(base: dict, override: dict) -> dict:

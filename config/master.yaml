@@ -11,7 +11,7 @@ model:
   hf_model_path_27b: "models/Qwen3.6-27B"
   hf_model_path_35b_a3b: "models/Qwen3.6-35B-A3B"
 
-opus:
+teacher:
   # Default teacher/judge provider.
   # Use "codex" for Codex CLI subscription auth.
   # Change to "claude" only if Claude Code is installed and paid/enabled.

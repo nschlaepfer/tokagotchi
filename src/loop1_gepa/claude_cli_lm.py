@@ -1,6 +1,6 @@
 """Custom DSPy LM that routes through the Claude CLI for authentication.
 
-Uses the same ``claude -p`` subprocess approach as opus_client.py,
+Uses the same ``claude -p`` subprocess approach as teacher_client.py,
 so it inherits the CLI's auth (no ANTHROPIC_API_KEY needed).
 
 This is used as the ``reflection_lm`` for DSPy GEPA, allowing Opus

@@ -21,7 +21,7 @@ from src.models import (
     ActionType,
     PromptGenome,
 )
-from src.orchestrator.opus_client import OpusClient
+from src.orchestrator.teacher_client import TeacherClient
 from src.config import Loop2Config
 
 logger = logging.getLogger(__name__)

@@ -2,7 +2,7 @@
 
 Drop-in replacement for the custom GEPAEngine. Uses DSPy's built-in GEPA
 optimizer with trace-aware reflection, proper Pareto selection, and the
-ability to use different LLMs for the student (Qwen) and reflector (Opus).
+ability to use different LLMs for the student (Qwen) and reflector (Claude via the CLI).
 
 Usage in master_loop.py::
 
@@ -44,8 +44,8 @@ class DspyGEPAEngine:
     ----------
     config : MasterConfig
         Full merged config.
-    opus_client : Any
-        OpusClient instance (used for budget tracking, not direct calls).
+    teacher_client : Any
+        TeacherClient instance (used for budget tracking, not direct calls).
     vllm_server : Any
         LLMServer instance (for model name and endpoint info).
     arena_manager : Any
@@ -59,14 +59,14 @@ class DspyGEPAEngine:
     def __init__(
         self,
         config: MasterConfig,
-        opus_client: Any,
+        teacher_client: Any,
         vllm_server: Any,
         arena_manager: Any,
         tasks: list[TaskSpec],
         data_dir: Path | str,
     ) -> None:
         self.config = config
-        self.opus_client = opus_client
+        self.teacher_client = teacher_client
         self.vllm_server = vllm_server
         self.arena_manager = arena_manager
         self.tasks = tasks
@@ -113,7 +113,7 @@ class DspyGEPAEngine:
         if api_key:
             # Direct API access (faster, preferred)
             self._reflection_lm = dspy.LM(
-                model=f"anthropic/{self.config.opus.model}",
+                model=f"anthropic/{self.config.teacher.model}",
                 api_key=api_key,
                 temperature=1.0,
                 max_tokens=4096,
@@ -122,7 +122,7 @@ class DspyGEPAEngine:
         else:
             # Fall back to Claude CLI wrapper (uses CLI auth)
             from src.loop1_gepa.claude_cli_lm import ClaudeCliLM
-            self._reflection_lm = ClaudeCliLM(model=self.config.opus.model)
+            self._reflection_lm = ClaudeCliLM(model=self.config.teacher.model)
             logger.info("Reflection LM: Claude CLI (no API key, using CLI auth)")
 
         # Set student as default
@@ -160,7 +160,7 @@ class DspyGEPAEngine:
         logger.info(
             "DspyGEPAEngine initialized: student=%s, reflector=%s, tasks=%d",
             model_name,
-            self.config.opus.model,
+            self.config.teacher.model,
             len(self._trainset),
         )
 
@@ -293,7 +293,7 @@ class DspyGEPAEngine:
             "stats": self._last_run_stats,
             "config": {
                 "student_model": self.config.model.name,
-                "reflection_model": self.config.opus.model,
+                "reflection_model": self.config.teacher.model,
                 "trainset_size": len(self._trainset),
             },
         }

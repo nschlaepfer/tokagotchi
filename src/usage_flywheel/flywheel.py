@@ -86,8 +86,8 @@ class UsageFlywheel:
             privacy_mode=self.config.usage_flywheel.privacy_mode,
             redaction_report=redaction_report.as_dict(),
             student_model=self.config.model.name,
-            teacher_provider=self.config.opus.provider,
-            teacher_model=self.config.opus.model,
+            teacher_provider=self.config.teacher.provider,
+            teacher_model=self.config.teacher.model,
             metadata={"dry_run": dry_run},
         )
         trace.add_event("user_task", redacted_task)
@@ -127,7 +127,7 @@ class UsageFlywheel:
             boost_policy == "on_failure" and not (student_attempt and student_attempt.ok)
         )
 
-        if should_boost and self.config.opus.provider.lower() == "codex":
+        if should_boost and self.config.teacher.provider.lower() == "codex":
             codex_prompt = _build_codex_boost_prompt(
                 user_task=user_task,
                 student_output=student_attempt.output if student_attempt else "",
@@ -135,8 +135,8 @@ class UsageFlywheel:
             )
             harness = CodexHarness(
                 cwd=self.repo_root,
-                model=self.config.opus.model,
-                effort=self.config.opus.model_reasoning_effort,
+                model=self.config.teacher.model,
+                effort=self.config.teacher.model_reasoning_effort,
                 sandbox="workspace-write" if write else self.config.usage_flywheel.codex_sandbox,
                 timeout_seconds=self.config.usage_flywheel.codex_timeout_seconds,
             )
