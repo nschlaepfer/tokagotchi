@@ -7,15 +7,13 @@ of the agent's frontier.
 
 from __future__ import annotations
 
-import asyncio
 import logging
 import time
 from dataclasses import dataclass, field
 from typing import Any
 
-from src.config import ArenaConfig, MasterConfig, load_config
 from src.models import TaskSpec, TaskType
-from src.orchestrator.opus_client import OpusClient
+from src.orchestrator.teacher_client import TeacherClient
 
 logger = logging.getLogger(__name__)
 
@@ -77,7 +75,7 @@ class FrontierProber:
 
     Parameters
     ----------
-    opus_client:
+    teacher_client:
         Teacher client for generating probe tasks on the fly.
     cache_ttl:
         Time-to-live in seconds for cached probe results.
@@ -93,14 +91,14 @@ class FrontierProber:
 
     def __init__(
         self,
-        opus_client: OpusClient,
+        teacher_client: TeacherClient,
         *,
         cache_ttl: float = DEFAULT_CACHE_TTL_SECONDS,
         tolerance: float = DEFAULT_TOLERANCE,
         max_iterations: int = DEFAULT_MAX_ITERATIONS,
         trials_per_probe: int = DEFAULT_TRIALS_PER_PROBE,
     ) -> None:
-        self._opus = opus_client
+        self._teacher = teacher_client
         self._cache_ttl = cache_ttl
         self._tolerance = tolerance
         self._max_iterations = max_iterations
@@ -110,7 +108,7 @@ class FrontierProber:
     async def probe_dimension(
         self,
         dimension: str,
-        vllm_server: Any,
+        llm_server: Any,
         arena_manager: Any,
     ) -> float:
         """Binary search for the difficulty where success drops below 50%.
@@ -119,11 +117,11 @@ class FrontierProber:
         ----------
         dimension:
             Capability dimension to probe (e.g. ``"code_debugging"``).
-        vllm_server:
-            The VLLMServer instance for running agent inference.
+        llm_server:
+            The LLMServer instance for running agent inference.
         arena_manager:
             Object that can run episodes. Must support an
-            ``async run_episode(task: TaskSpec, vllm_server) -> bool``
+            ``async run_episode(task: TaskSpec, llm_server) -> bool``
             method returning success/failure.
 
         Returns
@@ -166,7 +164,7 @@ class FrontierProber:
             successes = 0
             for task in tasks:
                 try:
-                    success = await arena_manager.run_episode(task, vllm_server)
+                    success = await arena_manager.run_episode(task, llm_server)
                     if success:
                         successes += 1
                 except Exception:
@@ -205,7 +203,7 @@ class FrontierProber:
 
     async def probe_all_dimensions(
         self,
-        vllm_server: Any,
+        llm_server: Any,
         arena_manager: Any,
     ) -> dict[str, float]:
         """Probe the capability frontier across all dimensions.
@@ -215,8 +213,8 @@ class FrontierProber:
 
         Parameters
         ----------
-        vllm_server:
-            The VLLMServer instance.
+        llm_server:
+            The LLMServer instance.
         arena_manager:
             The arena manager for running episodes.
 
@@ -230,7 +228,7 @@ class FrontierProber:
         for dimension in DIMENSIONS:
             try:
                 frontier = await self.probe_dimension(
-                    dimension, vllm_server, arena_manager
+                    dimension, llm_server, arena_manager
                 )
                 profile[dimension] = frontier
             except Exception:
@@ -303,7 +301,7 @@ class FrontierProber:
             f"and test_commands for each task.\n"
         )
 
-        resp = await self._opus.query(
+        resp = await self._teacher.query(
             prompt,
             json_schema=schema,
             max_budget_usd=0.30,

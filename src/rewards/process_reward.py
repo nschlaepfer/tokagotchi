@@ -13,7 +13,7 @@ from dataclasses import asdict
 from typing import Any
 
 from src.models import TaskSpec, Trajectory
-from src.orchestrator.opus_client import OpusClient
+from src.orchestrator.teacher_client import TeacherClient
 
 logger = logging.getLogger(__name__)
 
@@ -57,7 +57,7 @@ _PROCESS_REWARD_SCHEMA: dict[str, Any] = {
 async def compute_process_reward(
     trajectory: Trajectory,
     task_spec: TaskSpec,
-    opus_client: OpusClient,
+    teacher_client: TeacherClient,
 ) -> list[dict[str, Any]]:
     """Compute per-step process rewards via teacher evaluation.
 
@@ -78,7 +78,7 @@ async def compute_process_reward(
         The completed agent trajectory.
     task_spec:
         The task specification for context.
-    opus_client:
+    teacher_client:
         A teacher client for making the evaluation call.
 
     Returns
@@ -92,7 +92,7 @@ async def compute_process_reward(
     """
     prompt = _build_evaluation_prompt(trajectory, task_spec)
 
-    response = await opus_client.query(
+    response = await teacher_client.query(
         prompt,
         json_schema=_PROCESS_REWARD_SCHEMA,
         max_budget_usd=0.20,

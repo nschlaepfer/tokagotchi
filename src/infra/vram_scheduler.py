@@ -9,7 +9,7 @@ from enum import Enum
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from src.infra.vllm_server import VLLMServer
+    from src.infra.llm_server import LLMServer
 
 logger = logging.getLogger(__name__)
 
@@ -24,13 +24,13 @@ class VRAMScheduler:
     """Coordinates exclusive VRAM access between local serving and training.
 
     Only one phase is active at a time.  An async lock prevents concurrent
-    transitions.  The scheduler does *not* own the ``VLLMServer`` — it just
+    transitions.  The scheduler does *not* own the ``LLMServer`` — it just
     orchestrates its start/stop around training needs.
     """
 
     def __init__(
         self,
-        server: VLLMServer,
+        server: LLMServer,
         *,
         vram_free_wait: float = 5.0,
         vram_free_timeout: float = 60.0,

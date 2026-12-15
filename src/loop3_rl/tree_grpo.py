@@ -18,7 +18,6 @@ from typing import Any
 from src.config import Loop3Config
 from src.models import (
     ActionType,
-    RewardResult,
     StepRecord,
     TaskSpec,
     Trajectory,
@@ -55,7 +54,7 @@ class TreeGRPO:
     @staticmethod
     async def generate_tree_rollouts(
         task: TaskSpec,
-        vllm_server: Any,
+        llm_server: Any,
         arena_manager: Any,
         genome: Any,
         config: Loop3Config,
@@ -67,8 +66,8 @@ class TreeGRPO:
         ----------
         task:
             The task to solve.
-        vllm_server:
-            Running VLLMServer instance used for model inference.
+        llm_server:
+            Running LLMServer instance used for model inference.
         arena_manager:
             DockerManager for sandboxed execution.
         genome:
@@ -104,7 +103,7 @@ class TreeGRPO:
                 break
 
             response = await _sample_action(
-                vllm_server,
+                llm_server,
                 messages,
                 config,
                 temperature=config.rollout_temperature,
@@ -152,7 +151,7 @@ class TreeGRPO:
                 task=task,
                 prefix_steps=prefix_steps,
                 prefix_messages=prefix_messages,
-                vllm_server=vllm_server,
+                llm_server=llm_server,
                 arena_manager=arena_manager,
                 genome=genome,
                 config=config,
@@ -178,8 +177,8 @@ class TreeGRPO:
                     steps=list(prefix_steps),
                     success=False,
                     total_reward=sum(s.reward for s in prefix_steps),
-                    model_id=getattr(vllm_server, "config", None)
-                    and vllm_server.config.name
+                    model_id=getattr(llm_server, "config", None)
+                    and llm_server.config.name
                     or "",
                     prompt_genome_id=getattr(genome, "genome_id", ""),
                 )
@@ -310,7 +309,7 @@ class TreeGRPO:
 
 
 async def _sample_action(
-    vllm_server: Any,
+    llm_server: Any,
     messages: list[dict[str, str]],
     config: Loop3Config,
     temperature: float | None = None,
@@ -327,17 +326,17 @@ async def _sample_action(
             1024,
         )
 
-    if hasattr(vllm_server, "chat_completion"):
-        return await vllm_server.chat_completion(
+    if hasattr(llm_server, "chat_completion"):
+        return await llm_server.chat_completion(
             messages=messages,
             temperature=temp,
             top_p=config.rollout_top_p,
             max_tokens=1024,
         )
 
-    client = vllm_server._client  # AsyncOpenAI client
+    client = llm_server._client  # AsyncOpenAI client
     response = await client.chat.completions.create(
-        model=vllm_server.config.name,
+        model=llm_server.config.name,
         messages=messages,  # type: ignore[arg-type]
         temperature=temp,
         top_p=config.rollout_top_p,
@@ -393,7 +392,7 @@ async def _run_branch(
     task: TaskSpec,
     prefix_steps: list[StepRecord],
     prefix_messages: list[dict[str, str]],
-    vllm_server: Any,
+    llm_server: Any,
     arena_manager: Any,
     genome: Any,
     config: Loop3Config,
@@ -432,7 +431,7 @@ async def _run_branch(
 
     while not done and step_idx < max_suffix_steps:
         response = await _sample_action(
-            vllm_server,
+            llm_server,
             messages,
             config,
             temperature=config.rollout_temperature,
@@ -476,8 +475,8 @@ async def _run_branch(
         and any(s.metadata.get("episode_complete") for s in all_steps),
         total_reward=sum(s.reward for s in all_steps),
         wall_time_seconds=wall_time,
-        model_id=getattr(vllm_server, "config", None)
-        and vllm_server.config.name
+        model_id=getattr(llm_server, "config", None)
+        and llm_server.config.name
         or "",
         prompt_genome_id=getattr(genome, "genome_id", ""),
     )

@@ -110,16 +110,15 @@ class RLRunner:
             logger.info("Loading model for RL training: %s", model_path)
 
             self._tokenizer = AutoTokenizer.from_pretrained(
-                model_path, trust_remote_code=True
+                model_path
             )
             if self._tokenizer.pad_token is None:
                 self._tokenizer.pad_token = self._tokenizer.eos_token
 
             base_model = AutoModelForCausalLM.from_pretrained(
                 model_path,
-                torch_dtype=torch.bfloat16 if config.bf16 else torch.float16,
+                dtype=torch.bfloat16 if config.bf16 else torch.float16,
                 device_map="auto",
-                trust_remote_code=True,
             )
 
             lora_config = LoraConfig(
@@ -204,9 +203,9 @@ class RLRunner:
         self,
         config: Loop3Config,
         vram_scheduler: Any,
-        vllm_server: Any,
+        llm_server: Any,
         arena_manager: Any,
-        opus_client: Any,
+        teacher_client: Any,
         curriculum_engine: Any,
         genome: Any | None = None,
     ) -> dict[str, Any]:
@@ -227,7 +226,7 @@ class RLRunner:
            g. Log metrics.
         5. Evaluate the new checkpoint against held-out tasks.
         6. If improved: save as new best.  If regressed > 5%: rollback.
-        7. Enter serving phase (restart vLLM with new model).
+        7. Enter serving phase (restart the Ollama server with the new model).
         8. Return summary dict with all metrics.
 
         Parameters
@@ -236,11 +235,11 @@ class RLRunner:
             Loop 3 configuration (may override ``self.config``).
         vram_scheduler:
             VRAMScheduler for phase transitions.
-        vllm_server:
-            VLLMServer instance.
+        llm_server:
+            LLMServer instance.
         arena_manager:
             DockerManager for sandboxed execution.
-        opus_client:
+        teacher_client:
             Teacher client for process reward sampling.
         curriculum_engine:
             SECEngine for task sampling.
@@ -260,12 +259,12 @@ class RLRunner:
 
         try:
             # Step 1: enter training phase
-            logger.info("Entering training phase (stopping vLLM)...")
+            logger.info("Entering training phase (stopping the LLM server)...")
             await vram_scheduler.enter_training_phase()
 
             # Step 2: load the trainable HF model plus any saved adapter
             base_model_path, adapter_path = await self._resolve_latest_checkpoint(
-                vllm_server
+                llm_server
             )
             logger.info(
                 "Base model for RL: %s (adapter=%s)",
@@ -319,7 +318,7 @@ class RLRunner:
                     base_model_path=base_model_path,
                     rollout_server=rollout_server,
                     arena_manager=arena_manager,
-                    opus_client=opus_client,
+                    teacher_client=teacher_client,
                     config=config,
                     genome=genome or _get_default_genome(),
                 )
@@ -377,7 +376,7 @@ class RLRunner:
         finally:
             self.unload_model()
             try:
-                logger.info("Entering serving phase (restarting vLLM)...")
+                logger.info("Entering serving phase (restarting the LLM server)...")
                 await vram_scheduler.enter_serving_phase()
             except Exception:
                 logger.exception("Failed to restore serving phase after RL run")
@@ -446,7 +445,7 @@ class RLRunner:
         base_model_path: str,
         rollout_server: Any,
         arena_manager: Any,
-        opus_client: Any,
+        teacher_client: Any,
         config: Loop3Config,
         genome: Any,
     ) -> dict[str, Any]:
@@ -459,6 +458,7 @@ class RLRunner:
 
         all_trajectories: list[list[Trajectory]] = []
         all_rewards: list[list[float]] = []
+        all_advantages: list[list[float]] = []
         total_filtered = 0
         total_generated = 0
 
@@ -467,7 +467,7 @@ class RLRunner:
             try:
                 trajectories = await self._tree_grpo.generate_tree_rollouts(
                     task=task,
-                    vllm_server=rollout_server,
+                    llm_server=rollout_server,
                     arena_manager=arena_manager,
                     genome=genome,
                     config=config,
@@ -485,7 +485,7 @@ class RLRunner:
 
             # 4b. Compute rewards
             rewards = await self._compute_rewards(
-                trajectories, task, arena_manager, opus_client
+                trajectories, task, arena_manager, teacher_client
             )
 
             # 4c. Filter degenerate trajectories
@@ -501,13 +501,15 @@ class RLRunner:
                 self._completed_steps += 1
                 continue
 
-            # 4d. Compute GRPO advantages
+            # 4d. Compute GRPO advantages once per task group; the batch
+            # below uses exactly these values.
             advantages = self._tree_grpo.compute_grpo_advantages(
                 filtered_trajs, filtered_rewards
             )
 
             all_trajectories.append(filtered_trajs)
             all_rewards.append(filtered_rewards)
+            all_advantages.append(advantages)
             self._completed_steps += 1
 
         # 4e. Prepare training batch
@@ -520,11 +522,6 @@ class RLRunner:
                 "total_generated": total_generated,
                 "total_filtered": total_filtered,
             }
-
-        all_advantages = [
-            self._tree_grpo.compute_grpo_advantages(trajs, rews)
-            for trajs, rews in zip(all_trajectories, all_rewards)
-        ]
 
         batch = self._tree_grpo.prepare_training_batch(
             all_trajectories, all_advantages
@@ -581,7 +578,7 @@ class RLRunner:
         trajectories: list[Trajectory],
         task: TaskSpec,
         arena_manager: Any,
-        opus_client: Any,
+        teacher_client: Any,
     ) -> list[float]:
         """Compute scalar rewards for a set of trajectories."""
         from src.rewards.composite_reward import CompositeReward
@@ -597,7 +594,7 @@ class RLRunner:
                     task_spec=task,
                     container_id="",  # container already closed; outcome-only
                     docker_manager=arena_manager,
-                    opus_client=opus_client,
+                    teacher_client=teacher_client,
                     use_process_reward=use_process,
                 )
                 rewards.append(result.composite)
@@ -756,7 +753,7 @@ class RLRunner:
             try:
                 trajs = await self._tree_grpo.generate_tree_rollouts(
                     task=task,
-                    vllm_server=rollout_server,
+                    llm_server=rollout_server,
                     arena_manager=arena_manager,
                     genome=rollout_genome,
                     config=self.config,
@@ -774,9 +771,9 @@ class RLRunner:
     # Internal: checkpoint management
     # ------------------------------------------------------------------
 
-    async def _resolve_latest_checkpoint(self, vllm_server: Any) -> tuple[str, str | None]:
+    async def _resolve_latest_checkpoint(self, llm_server: Any) -> tuple[str, str | None]:
         """Resolve the HF base model and the latest available adapter."""
-        base_model_path = getattr(vllm_server.config, "hf_model_path", "") or vllm_server.config.name
+        base_model_path = getattr(llm_server.config, "hf_model_path", "") or llm_server.config.name
 
         candidates: list[Path] = []
         candidates.extend(sorted(self.output_dir.glob("rl_*"), key=lambda p: p.stat().st_mtime))

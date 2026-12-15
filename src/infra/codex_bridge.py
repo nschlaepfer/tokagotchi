@@ -2,7 +2,7 @@
 
 Provides fire-and-forget background task delegation and polling for
 results, enabling the pipeline to offload diagnosis, code review,
-and investigation tasks to GPT-5.6 Sol via the Codex CLI.
+and investigation tasks to GPT-6.2 Sol via the Codex CLI.
 """
 
 from __future__ import annotations
@@ -12,7 +12,6 @@ import json
 import logging
 import os
 import shlex
-import sys
 import time
 from pathlib import Path
 from typing import Any
@@ -63,7 +62,7 @@ class CodexBridge:
         self,
         cwd: str | Path = ".",
         *,
-        model: str | None = "gpt-5.6-sol",
+        model: str | None = "gpt-6.2-sol",
         effort: str = "medium",
         write: bool = False,
     ) -> None:
@@ -293,7 +292,7 @@ class CodexBridge:
     ) -> str | None:
         """Review training data quality before SFT. Non-blocking."""
         prompt = (
-            "You are reviewing training data for a self-improving coding agent (Qwen3.6 27B).\n\n"
+            "You are reviewing training data for a self-improving coding agent (Qwen3.8 27B).\n\n"
             f"## Buffer Stats\n{json.dumps(buffer_stats, indent=2, default=str)}\n\n"
             f"## Sample Examples ({len(examples_sample)} of buffer)\n"
         )

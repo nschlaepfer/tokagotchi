@@ -17,10 +17,9 @@ import asyncio
 import contextvars
 import logging
 import threading
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any
 
-from src.models import TaskSpec
 
 logger = logging.getLogger(__name__)
 
@@ -182,8 +181,7 @@ def write_file(path: str, content: str) -> str:
     if not ctx.arena_manager or not ctx.container_id:
         return "Error: No active sandbox."
     try:
-        # Use heredoc to handle special characters
-        escaped = content.replace("\\", "\\\\").replace("'", "'\\''")
+        # Quoted heredoc: the shell writes ``content`` verbatim.
         command = f"cat > '{path}' << 'DSPY_EOF'\n{content}\nDSPY_EOF"
         stdout, stderr, exit_code = _run_async(
             ctx.arena_manager.async_exec_in_container(

@@ -14,7 +14,7 @@ from collections import Counter
 from typing import Any
 
 from src.config import Loop3Config
-from src.models import ActionType, StepRecord, TaskSpec, Trajectory, RewardResult
+from src.models import Trajectory
 
 logger = logging.getLogger(__name__)
 

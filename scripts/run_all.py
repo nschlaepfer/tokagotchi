@@ -14,7 +14,6 @@ from __future__ import annotations
 import argparse
 import asyncio
 import logging
-import signal
 import sys
 from pathlib import Path
 
@@ -75,9 +74,9 @@ async def main(args: argparse.Namespace) -> None:
     logger.info(
         "Config: student=%s, teacher=%s/%s, budget=$%.0f/day, loop3=%02d:00-%02d:00",
         cfg.model.name,
-        cfg.opus.provider,
-        cfg.opus.model,
-        cfg.opus.daily_budget_usd,
+        cfg.teacher.provider,
+        cfg.teacher.model,
+        cfg.teacher.daily_budget_usd,
         cfg.schedule.loop3_start_hour,
         cfg.schedule.loop3_end_hour,
     )

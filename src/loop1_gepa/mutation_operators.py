@@ -9,12 +9,12 @@ from __future__ import annotations
 import json
 import logging
 import uuid
-from dataclasses import asdict
 from enum import Enum
 from typing import Any
 
+from src.loop1_gepa.mutation_validation import validate_mutation_payload
 from src.models import EvalResult, PromptGenome
-from src.orchestrator.opus_client import OpusClient
+from src.orchestrator.teacher_client import TeacherClient
 
 logger = logging.getLogger(__name__)
 
@@ -258,10 +258,11 @@ _MUTATION_DESCRIPTIONS: dict[MutationOperator, str] = {
 
 
 async def propose_mutation(
-    opus_client: OpusClient,
+    teacher_client: TeacherClient,
     genome: PromptGenome,
     eval_result: EvalResult,
     required_type: MutationOperator | None = None,
+    max_prompt_length: int = 4000,
 ) -> tuple[MutationOperator, PromptGenome]:
     """Use the teacher to diagnose failures and propose a targeted genome mutation.
 
@@ -270,7 +271,7 @@ async def propose_mutation(
 
     Parameters
     ----------
-    opus_client:
+    teacher_client:
         The configured teacher client.
     genome:
         The current prompt genome to mutate.
@@ -279,16 +280,25 @@ async def propose_mutation(
     required_type:
         If set, forces the teacher to use this specific mutation type instead
         of choosing freely. Used to enforce mutation diversity.
+    max_prompt_length:
+        Longest ``system_prompt`` accepted from the teacher, in characters.
 
     Returns
     -------
     tuple[MutationOperator, PromptGenome]
         The chosen mutation type and the new mutated genome.
-        On failure, returns (REPHRASE_SECTION, original_genome).
+        If the teacher call itself fails, returns (REPHRASE_SECTION, original_genome).
+
+    Raises
+    ------
+    MutationRejected
+        If the teacher answered, but not with a usable genome (for example a
+        conversational reply instead of a prompt). The caller should drop the
+        offspring rather than evaluate it.
     """
     prompt = _build_mutation_prompt(genome, eval_result, required_type=required_type)
 
-    response = await opus_client.query(
+    response = await teacher_client.query(
         prompt,
         json_schema=_MUTATION_RESPONSE_SCHEMA,
         max_budget_usd=0.50,
@@ -303,16 +313,19 @@ async def propose_mutation(
         )
         return MutationOperator.REPHRASE_SECTION, genome
 
-    data = response.raw_json
+    data = validate_mutation_payload(
+        response.raw_json,
+        max_prompt_length=max_prompt_length,
+    )
 
     # Parse mutation type — enforce required_type if set
     if required_type is not None:
         mutation_type = required_type
-        opus_choice = data.get("mutation_type", "")
-        if opus_choice != required_type.value:
+        teacher_choice = data.get("mutation_type", "")
+        if teacher_choice != required_type.value:
             logger.info(
                 "Overriding teacher choice '%s' with forced type '%s'",
-                opus_choice,
+                teacher_choice,
                 required_type.value,
             )
     else:
@@ -338,7 +351,7 @@ async def propose_mutation(
 
     mutated = PromptGenome(
         genome_id=uuid.uuid4().hex[:8],
-        system_prompt=data.get("system_prompt", genome.system_prompt),
+        system_prompt=data["system_prompt"],
         few_shot_examples=data.get("few_shot_examples", genome.few_shot_examples),
         cot_scaffold=data.get("cot_scaffold", genome.cot_scaffold),
         tool_instructions=data.get("tool_instructions", genome.tool_instructions),

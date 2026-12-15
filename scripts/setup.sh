@@ -50,11 +50,11 @@ info "Installing tokagotchi with training/dev extras..."
 info "Package installation complete"
 
 # ------------------------------------------------------------------
-# 3. Download Qwen3.6 27B and pull the Ollama serving tag
+# 3. Download Qwen3.8 27B and pull the Ollama serving tag
 # ------------------------------------------------------------------
-MODEL_ID="${MODEL_ID:-Qwen/Qwen3.6-27B}"
-MODEL_DIR="${MODEL_DIR:-./models/Qwen3.6-27B}"
-OLLAMA_MODEL="${OLLAMA_MODEL:-qwen3.6:27b}"
+MODEL_ID="${MODEL_ID:-Qwen/Qwen3.8-27B}"
+MODEL_DIR="${MODEL_DIR:-./models/Qwen3.8-27B}"
+OLLAMA_MODEL="${OLLAMA_MODEL:-qwen3.8:27b}"
 
 if [ -d "$MODEL_DIR" ] && [ "$(ls -A "$MODEL_DIR" 2>/dev/null)" ]; then
     info "Model already downloaded at $MODEL_DIR — skipping"

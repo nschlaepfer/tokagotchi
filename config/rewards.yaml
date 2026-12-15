@@ -11,7 +11,7 @@ rewards:
 
   process:
     sample_rate: 0.20
-    opus_budget_per_rating: 0.20
+    teacher_budget_per_rating: 0.20
     dimensions:
       - correctness
       - efficiency

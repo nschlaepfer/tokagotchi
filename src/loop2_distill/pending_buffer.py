@@ -13,14 +13,6 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
-from src.models import (
-    Trajectory,
-    TraceAnalysis,
-    TaskSpec,
-    StepRecord,
-    ActionType,
-    PromptGenome,
-)
 from src.config import Loop2Config
 
 logger = logging.getLogger(__name__)

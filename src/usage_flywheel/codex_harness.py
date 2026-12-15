@@ -43,7 +43,7 @@ class CodexHarness:
         self,
         cwd: str | Path = ".",
         *,
-        model: str = "gpt-5.6-sol",
+        model: str = "gpt-6.2-sol",
         effort: str = "medium",
         sandbox: str = "read-only",
         timeout_seconds: float = 300.0,

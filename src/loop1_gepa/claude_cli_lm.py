@@ -1,6 +1,6 @@
 """Custom DSPy LM that routes through the Claude CLI for authentication.
 
-Uses the same ``claude -p`` subprocess approach as opus_client.py,
+Uses the same ``claude -p`` subprocess approach as teacher_client.py,
 so it inherits the CLI's auth (no ANTHROPIC_API_KEY needed).
 
 This is used as the ``reflection_lm`` for DSPy GEPA, allowing Opus
@@ -9,12 +9,9 @@ to analyze traces and propose mutations without a separate API key.
 
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
 import subprocess
-import sys
-import threading
 from pathlib import Path
 from typing import Any
 
@@ -81,7 +78,7 @@ def call_claude_cli(
     prompt: str,
     max_tokens: int = 4096,
     *,
-    model: str = "claude-opus-5",
+    model: str = "opus",
     effort: str = "high",
 ) -> str:
     """Call Claude Opus via the CLI and return the text response.
@@ -105,10 +102,10 @@ def call_claude_cli(
             *cli_cmd,
             "--model", model,
             "--effort", effort,
-            "-p", "-",
+            "-p", "Follow the instructions provided on standard input.",
             "--output-format", "json",
             "--max-turns", "1",
-            "--allowedTools", "",
+            "--tools", "",  # no tools: plain text generation
         ]
         stdin_text = prompt
     else:
@@ -119,7 +116,7 @@ def call_claude_cli(
             "-p", prompt,
             "--output-format", "json",
             "--max-turns", "1",
-            "--allowedTools", "",
+            "--tools", "",  # no tools: plain text generation
         ]
         stdin_text = None
 
@@ -183,7 +180,7 @@ class ClaudeCliLM:
         optimizer = dspy.GEPA(reflection_lm=reflection_lm, ...)
     """
 
-    def __init__(self, model: str = "claude-opus-5", effort: str = "high") -> None:
+    def __init__(self, model: str = "opus", effort: str = "high") -> None:
         self.model = model
         self.effort = effort
         self.history: list[dict[str, Any]] = []

@@ -12,35 +12,32 @@ import yaml
 @dataclass
 class ModelConfig:
     # Ollama model for inference (Loop 1 rollouts, arena episodes)
-    name: str = "qwen3.6:27b"
+    name: str = "qwen3.8:27b"
     # Base Ollama model used when merging LoRA adapters back into GGUF.
     # This stays stable even after the serving model switches to tokagotchi:latest.
-    base_ollama_model: str = "qwen3.6:27b"
+    base_ollama_model: str = "qwen3.8:27b"
     quantization: str = "q4_k_m"  # Ollama handles quantization internally
     ollama_port: int = 11434
     ollama_host: str = "localhost"
     ollama_num_ctx: int = 2048
     # HuggingFace model for training (Loop 2 SFT, Loop 3 RL)
-    hf_model_path: str = "models/Qwen3.6-27B"
+    hf_model_path: str = "models/Qwen3.8-27B"
     # Same local path kept for compatibility with earlier config references.
-    hf_model_path_27b: str = "models/Qwen3.6-27B"
+    hf_model_path_27b: str = "models/Qwen3.8-27B"
     # Larger sparse coding model for later scale-up on machines with enough headroom.
     hf_model_path_35b_a3b: str = "models/Qwen3.6-35B-A3B"
-    # Legacy vLLM fields (kept for backward compat)
-    vllm_gpu_memory_utilization: float = 0.50
-    vllm_port: int = 11434
-    vllm_host: str = "localhost"
 
 
 @dataclass
-class OpusConfig:
-    # Kept as "OpusConfig" for backward compatibility with the existing loops.
-    # Runtime default is Codex; set provider="claude" to use Claude Code/Opus.
+class TeacherConfig:
+    # Teacher model settings. Runtime default is Codex; set provider="claude"
+    # to route teacher calls through Claude Code instead.
     provider: str = "codex"
     daily_budget_usd: float = 50.0
     hourly_budget_usd: float = 10.0
+    # Path kept from the Opus-era name so existing session logs stay in place.
     session_dir: str = "./data/opus_sessions"
-    model: str = "gpt-5.6-sol"
+    model: str = "gpt-6.2-sol"
     model_reasoning_effort: str = "medium"
     default_max_turns: int = 10
     default_max_budget_per_call_usd: float = 0.50
@@ -87,7 +84,7 @@ class Loop1Config:
     elite_size: int = 5
     max_prompt_length: int = 4000
     # DSPy GEPA integration
-    use_dspy_gepa: bool = True
+    use_dspy_gepa: bool = False  # matches config/loop1_gepa.yaml; needs the optional dspy extra
     dspy_num_threads: int = 4
     dspy_max_metric_calls: int = 150
 
@@ -168,9 +165,9 @@ class RewardWeights:
 
 @dataclass
 class CodexConfig:
-    """Configuration for Codex (GPT-5.6 Sol) integration gates."""
+    """Configuration for Codex (GPT-6.2 Sol) integration gates."""
     enabled: bool = True
-    model: str = "gpt-5.6-sol"
+    model: str = "gpt-6.2-sol"
     model_reasoning_effort: str = "medium"
     # Individual gate toggles
     training_data_review: bool = True
@@ -201,9 +198,43 @@ class UsageFlywheelConfig:
 
 
 @dataclass
+class SoftPromptConfig:
+    """Soft-prompt distillation loop (CSPD, arXiv 2611.27376). Off by default."""
+
+    enabled: bool = False
+    # Pending-buffer metadata key that names a record's skill.
+    skill_key: str = "task_type"
+    # Skills to train; empty means every skill with enough examples.
+    skills: list[str] = field(default_factory=list)
+    num_virtual_tokens: int = 256
+    # Use Loop 2 teacher-corrected traces that no verifier checked.
+    include_unverified_teacher_traces: bool = False
+    min_examples_per_skill: int = 32
+    # Random context prefix F on about half of the training examples.
+    prefix_fraction: float = 0.5
+    prefix_min_tokens: int = 128
+    prefix_max_tokens: int = 256
+    optimizer: str = "muon"  # muon | adamw
+    learning_rate: float = 0.03
+    min_learning_rate: float = 0.003
+    total_updates: int = 200
+    global_batch_size: int = 64
+    micro_batch_size: int = 1
+    grad_clip: float = 1.0
+    seed: int = 42
+    load_in_4bit: bool = True
+    gradient_checkpointing: bool = True
+    # Training sequence limit, including the soft prompt itself.
+    max_seq_length: int = 2048
+    # Composed prompts may use at most this share of the student's num_ctx.
+    max_context_fraction: float = 0.5
+    output_dir: str = "./data/soft_prompts"
+
+
+@dataclass
 class MasterConfig:
     model: ModelConfig = field(default_factory=ModelConfig)
-    opus: OpusConfig = field(default_factory=OpusConfig)
+    teacher: TeacherConfig = field(default_factory=TeacherConfig)
     vram: VRAMConfig = field(default_factory=VRAMConfig)
     schedule: ScheduleConfig = field(default_factory=ScheduleConfig)
     loop1: Loop1Config = field(default_factory=Loop1Config)
@@ -214,7 +245,17 @@ class MasterConfig:
     reward_weights: RewardWeights = field(default_factory=RewardWeights)
     codex: CodexConfig = field(default_factory=CodexConfig)
     usage_flywheel: UsageFlywheelConfig = field(default_factory=UsageFlywheelConfig)
+    soft_prompt: SoftPromptConfig = field(default_factory=SoftPromptConfig)
     data_dir: str = "./data"
+
+    @property
+    def opus(self) -> TeacherConfig:
+        """Deprecated alias for :attr:`teacher` (old configs used ``opus:``)."""
+        return self.teacher
+
+
+# Deprecated alias kept so older imports keep working.
+OpusConfig = TeacherConfig
 
 
 def _merge_dicts(base: dict, override: dict) -> dict:
@@ -247,6 +288,7 @@ def load_config(config_dir: str | Path = "config") -> MasterConfig:
     yaml_files = [
         "master.yaml", "loop1_gepa.yaml", "loop2_distill.yaml",
         "loop3_rl.yaml", "arena.yaml", "curriculum.yaml", "rewards.yaml",
+        "soft_prompt.yaml",
     ]
 
     for fname in yaml_files:

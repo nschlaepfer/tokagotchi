@@ -15,14 +15,11 @@ from typing import Any
 
 from src.models import (
     ActionType,
-    PromptGenome,
-    StepRecord,
     TaskSpec,
     Trajectory,
     TraceAnalysis,
 )
-from src.orchestrator.opus_client import OpusClient
-from src.config import Loop2Config
+from src.orchestrator.teacher_client import TeacherClient
 
 logger = logging.getLogger(__name__)
 
@@ -62,7 +59,7 @@ class TraceSurgeon:
         self,
         trajectory: Trajectory,
         task_spec: TaskSpec,
-        opus_client: OpusClient,
+        teacher_client: TeacherClient,
     ) -> TraceAnalysis:
         """Send a trajectory to the teacher for diagnosis and correction.
 
@@ -75,7 +72,7 @@ class TraceSurgeon:
             The failed Qwen trajectory to analyse.
         task_spec:
             The original task specification for context.
-        opus_client:
+        teacher_client:
             An initialised teacher client.
 
         Returns
@@ -126,7 +123,7 @@ class TraceSurgeon:
             "Return the analysis as structured JSON."
         )
 
-        resp = await opus_client.query(
+        resp = await teacher_client.query(
             prompt,
             json_schema=schema,
             max_budget_usd=0.50,
@@ -258,7 +255,7 @@ class TraceSurgeon:
         self,
         trajectories: list[Trajectory],
         task_specs: dict[str, TaskSpec],
-        opus_client: OpusClient,
+        teacher_client: TeacherClient,
     ) -> list[tuple[Trajectory, TraceAnalysis]]:
         """Perform trace surgery on multiple trajectories with rate limiting.
 
@@ -268,7 +265,7 @@ class TraceSurgeon:
             Failed trajectories to analyse.
         task_specs:
             Mapping of task_id to TaskSpec for context lookup.
-        opus_client:
+        teacher_client:
             An initialised teacher client.
 
         Returns
@@ -295,7 +292,7 @@ class TraceSurgeon:
                     task_id,
                     TaskSpec(description="(unknown task)"),
                 )
-                analysis = await self.perform_surgery(traj, task_spec, opus_client)
+                analysis = await self.perform_surgery(traj, task_spec, teacher_client)
                 # Rate-limit delay
                 await asyncio.sleep(self.inter_call_delay)
                 return traj, analysis

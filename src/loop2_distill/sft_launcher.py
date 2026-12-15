@@ -14,14 +14,9 @@ from pathlib import Path
 from typing import Any
 
 from src.models import (
-    Trajectory,
-    TraceAnalysis,
     TaskSpec,
-    StepRecord,
-    ActionType,
     PromptGenome,
 )
-from src.orchestrator.opus_client import OpusClient
 from src.config import Loop2Config
 
 logger = logging.getLogger(__name__)
@@ -74,11 +69,9 @@ class SFTLauncher:
             Path to the saved LoRA adapter directory.
         """
         # Lazy imports — fix tqdm stderr crash on Windows background processes
-        import io, os, sys
+        import os, sys
         if not hasattr(sys.stderr, 'fileno') or not sys.stderr.isatty():
             os.environ["TQDM_DISABLE"] = "1"
-        import torch
-        from datasets import Dataset
         from unsloth import FastModel
         from trl import SFTTrainer, SFTConfig
 
@@ -104,7 +97,7 @@ class SFTLauncher:
             load_in_4bit=True,
         )
 
-        # Extract text tokenizer from processor (Qwen3.6 is multimodal)
+        # Extract text tokenizer from processor (Qwen3.6/3.8 are multimodal)
         tokenizer = (
             processor.tokenizer if hasattr(processor, "tokenizer") else processor
         )
@@ -141,7 +134,7 @@ class SFTLauncher:
             save_strategy="no",
             remove_unused_columns=False,
             report_to="none",
-            max_seq_length=2048,
+            max_length=2048,
             gradient_checkpointing_kwargs={"use_reentrant": False}
             if config.gradient_checkpointing
             else None,
@@ -170,7 +163,7 @@ class SFTLauncher:
             logger.info("Creating SFTTrainer...")
             trainer = SFTTrainer(
                 model=model,
-                tokenizer=tokenizer,
+                processing_class=tokenizer,
                 args=training_args,
                 train_dataset=dataset,
                 formatting_func=_formatting_func,
@@ -198,145 +191,6 @@ class SFTLauncher:
 
         return adapter_output
 
-    async def train_and_export(
-        self,
-        training_data: list[dict[str, Any]],
-        config: Loop2Config,
-        base_model_path: str,
-        ollama_model_name: str = "tokagotchi:latest",
-        quantization: str = "q4_k_m",
-    ) -> tuple[str, str | None]:
-        """Train LoRA, then export to GGUF+Ollama using the already-loaded model.
-
-        This avoids reloading the model for export (saves ~18GB RAM).
-
-        Returns (adapter_path, ollama_model_name or None on export failure).
-        """
-        adapter_path, model, tokenizer = await self.launch_training(
-            training_data, config, base_model_path,
-        )
-
-        # Export GGUF while model+LoRA are still in memory
-        gguf_dir = str(self.output_dir / "gguf_export")
-        Path(gguf_dir).mkdir(parents=True, exist_ok=True)
-        ollama_name: str | None = None
-
-        loop = asyncio.get_event_loop()
-        try:
-            logger.info(
-                "Exporting GGUF (in-memory): quant=%s, dest=%s",
-                quantization, gguf_dir,
-            )
-
-            def _save_gguf() -> None:
-                model.save_pretrained_gguf(
-                    gguf_dir,
-                    tokenizer,
-                    quantization_method=quantization,
-                )
-
-            await loop.run_in_executor(None, _save_gguf)
-            logger.info("GGUF export complete: %s", gguf_dir)
-
-            # Import into Ollama
-            modelfile_path = Path(gguf_dir) / "Modelfile"
-            if modelfile_path.exists():
-                proc = await asyncio.create_subprocess_exec(
-                    "ollama", "create", ollama_model_name,
-                    "-f", str(modelfile_path),
-                    stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.STDOUT,
-                    cwd=gguf_dir,
-                )
-                out, _ = await proc.communicate()
-                if proc.returncode == 0:
-                    logger.info("Ollama model created: %s", ollama_model_name)
-                    ollama_name = ollama_model_name
-                else:
-                    logger.error(
-                        "ollama create failed: %s",
-                        out.decode(errors="replace"),
-                    )
-            else:
-                logger.warning("No Modelfile at %s", modelfile_path)
-        except Exception:
-            logger.exception("GGUF export failed (adapter still saved at %s)", adapter_path)
-        finally:
-            del model, tokenizer
-            _free_gpu_memory()
-
-        return adapter_path, ollama_name
-
-    async def export_to_ollama(
-        self,
-        base_model_path: str,
-        adapter_path: str,
-        ollama_model_name: str = "tokagotchi:latest",
-        ollama_base_model: str = "qwen3.6:27b",
-        quantization: str = "q4_k_m",
-    ) -> str:
-        """Merge LoRA adapter, convert to GGUF, and import into Ollama.
-
-        Runs the export in a **separate Python subprocess** via
-        ``scripts/export_gguf.py`` so the parent process's VRAM is
-        fully free — no double-load OOM.
-
-        Parameters
-        ----------
-        base_model_path:
-            Path to the base HF model.
-        adapter_path:
-            Path to the saved LoRA adapter directory.
-        ollama_model_name:
-            Name for the Ollama model (e.g. "tokagotchi:latest").
-        ollama_base_model:
-            Base Ollama model whose GGUF will receive the LoRA adapter.
-        quantization:
-            GGUF quantization method (q4_k_m, q8_0, f16).
-
-        Returns
-        -------
-        str
-            The Ollama model name that was created.
-        """
-        import sys
-
-        # Locate the export script relative to the project root
-        project_root = Path(__file__).resolve().parent.parent.parent
-        export_script = project_root / "scripts" / "export_gguf.py"
-        if not export_script.exists():
-            raise FileNotFoundError(f"Export script not found: {export_script}")
-
-        # Use C: drive for the merged safetensors — E: is too full with pagefile
-        output_dir = "C:/temp/tokagotchi_export"
-
-        logger.info(
-            "Exporting to Ollama (subprocess): adapter=%s, quant=%s, tag=%s",
-            adapter_path, quantization, ollama_model_name,
-        )
-
-        proc = await asyncio.create_subprocess_exec(
-            sys.executable, str(export_script),
-            "--base-model", str(Path(base_model_path).resolve()),
-            "--adapter", str(Path(adapter_path).resolve()),
-            "--ollama-base", ollama_base_model,
-            "--ollama-tag", ollama_model_name,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.STDOUT,
-            cwd=str(project_root),
-        )
-        stdout, _ = await proc.communicate()
-        output = stdout.decode(errors="replace")
-
-        if "EXPORT_OK" in output:
-            logger.info("GGUF export + Ollama import complete: %s", ollama_model_name)
-        else:
-            logger.error("Export subprocess failed (exit %d):\n%s", proc.returncode, output[-2000:])
-            raise RuntimeError("GGUF export subprocess failed")
-
-        return ollama_model_name
-
-    # ------------------------------------------------------------------
     # GPU memory management
     # ------------------------------------------------------------------
 
@@ -346,7 +200,7 @@ class SFTLauncher:
         config: Loop2Config,
         base_model_path: str,
         ollama_model_name: str = "tokagotchi:latest",
-        ollama_base_model: str = "qwen3.6:27b",
+        ollama_base_model: str = "qwen3.8:27b",
         quantization: str = "q4_k_m",
     ) -> tuple[str, str]:
         """Train LoRA then export to Ollama in one pass (saves a model reload).
@@ -404,7 +258,7 @@ class SFTLauncher:
 
         def _merge() -> None:
             tokenizer = AutoTokenizer.from_pretrained(
-                base_model_path, trust_remote_code=True
+                base_model_path
             )
             if tokenizer.pad_token_id is None:
                 if tokenizer.eos_token is not None:
@@ -413,9 +267,8 @@ class SFTLauncher:
                     tokenizer.pad_token = tokenizer.unk_token
             base_model = AutoModelForCausalLM.from_pretrained(
                 base_model_path,
-                torch_dtype=torch.bfloat16,
+                dtype=torch.bfloat16,
                 device_map="auto",
-                trust_remote_code=True,
             )
 
             model = PeftModel.from_pretrained(base_model, adapter_path)
@@ -516,14 +369,14 @@ class SFTLauncher:
         self,
         checkpoint_path: str,
         eval_tasks: list[TaskSpec],
-        vllm_server: Any | None = None,
+        llm_server: Any | None = None,
         arena_manager: Any | None = None,
         genome: PromptGenome | None = None,
     ) -> dict[str, Any]:
         """Quick validation of a new checkpoint against evaluation tasks.
 
         Runs a small number of tasks and returns success rate comparison
-        metrics. If vllm_server and arena_manager are not provided,
+        metrics. If llm_server and arena_manager are not provided,
         performs a dry-run validation (tokenizer load and generation test).
 
         Parameters
@@ -532,8 +385,8 @@ class SFTLauncher:
             Path to the model checkpoint to validate.
         eval_tasks:
             Tasks to evaluate on.
-        vllm_server:
-            Optional VLLMServer for full evaluation.
+        llm_server:
+            Optional LLMServer for full evaluation.
         arena_manager:
             Optional DockerManager for full evaluation.
         genome:
@@ -552,9 +405,9 @@ class SFTLauncher:
         )
 
         # If full evaluation infrastructure is available, use it
-        if vllm_server is not None and arena_manager is not None:
+        if llm_server is not None and arena_manager is not None:
             return await self._full_validation(
-                checkpoint_path, eval_tasks, vllm_server, arena_manager, genome,
+                checkpoint_path, eval_tasks, llm_server, arena_manager, genome,
             )
 
         # Otherwise, do a minimal dry-run validation
@@ -600,7 +453,7 @@ class SFTLauncher:
         self,
         checkpoint_path: str,
         eval_tasks: list[TaskSpec],
-        vllm_server: Any,
+        llm_server: Any,
         arena_manager: Any,
         genome: PromptGenome | None,
     ) -> dict[str, Any]:
@@ -615,7 +468,7 @@ class SFTLauncher:
         trajectories = await collector.collect_rollouts(
             tasks=eval_tasks,
             n_per_task=1,
-            vllm_server=vllm_server,
+            llm_server=llm_server,
             arena_manager=arena_manager,
             genome=default_genome,
         )
@@ -665,13 +518,12 @@ class SFTLauncher:
         def _validate() -> dict[str, Any]:
             try:
                 tokenizer = AutoTokenizer.from_pretrained(
-                    checkpoint_path, trust_remote_code=True
+                    checkpoint_path
                 )
                 model = AutoModelForCausalLM.from_pretrained(
                     checkpoint_path,
-                    torch_dtype=torch.bfloat16,
+                    dtype=torch.bfloat16,
                     device_map="auto",
-                    trust_remote_code=True,
                 )
 
                 # Quick generation test

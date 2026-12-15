@@ -9,7 +9,7 @@ import shlex
 
 from typing import Any
 
-from src.arena.path_safety import WORKSPACE_ROOT, workspace_relative_path
+from src.arena.path_safety import workspace_relative_path
 from src.arena.tools.common import ToolResult
 
 

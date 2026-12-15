@@ -10,12 +10,10 @@ from __future__ import annotations
 import json
 import logging
 import uuid
-from dataclasses import asdict
 from typing import Any
 
-from src.config import OpusConfig
 from src.models import TaskSpec, TaskType
-from src.orchestrator.opus_client import OpusClient
+from src.orchestrator.teacher_client import TeacherClient
 
 logger = logging.getLogger(__name__)
 
@@ -35,12 +33,12 @@ class TaskGenerator:
 
     Parameters
     ----------
-    opus_client:
+    teacher_client:
         A teacher client instance.
     """
 
-    def __init__(self, opus_client: OpusClient) -> None:
-        self._opus = opus_client
+    def __init__(self, teacher_client: TeacherClient) -> None:
+        self._teacher = teacher_client
 
     async def generate_tasks(
         self,
@@ -125,7 +123,7 @@ class TaskGenerator:
         # Scale budget with number of tasks
         budget = min(0.30 + 0.10 * n, 2.0)
 
-        resp = await self._opus.query(
+        resp = await self._teacher.query(
             prompt,
             json_schema=schema,
             max_budget_usd=budget,
@@ -184,7 +182,7 @@ class TaskGenerator:
             f"- An explanation of why this tests the weakness\n"
         )
 
-        resp = await self._opus.query(
+        resp = await self._teacher.query(
             prompt,
             json_schema=schema,
             max_budget_usd=0.30,
@@ -266,7 +264,7 @@ class TaskGenerator:
 
         budget = min(0.30 + 0.08 * levels, 1.50)
 
-        resp = await self._opus.query(
+        resp = await self._teacher.query(
             prompt,
             json_schema=schema,
             max_budget_usd=budget,

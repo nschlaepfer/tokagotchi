@@ -22,11 +22,10 @@ if str(_project_root) not in sys.path:
 from src.arena.docker_manager import create_arena_manager
 from src.config import MasterConfig, load_config
 from src.infra.eval_harness import EvalHarness
-from src.infra.vllm_server import VLLMServer
-from src.infra.vram_scheduler import VRAMScheduler
+from src.infra.llm_server import LLMServer
 from src.loop1_gepa import GEPAEngine
 from src.orchestrator.budget_tracker import BudgetTracker
-from src.orchestrator.opus_client import OpusClient
+from src.orchestrator.teacher_client import TeacherClient
 
 logger = logging.getLogger("run_loop1")
 
@@ -104,12 +103,12 @@ async def main(args: argparse.Namespace) -> None:
 
     # Initialize subsystems
     budget_tracker = BudgetTracker(
-        hourly_limit_usd=cfg.opus.hourly_budget_usd,
-        daily_limit_usd=cfg.opus.daily_budget_usd,
+        hourly_limit_usd=cfg.teacher.hourly_budget_usd,
+        daily_limit_usd=cfg.teacher.daily_budget_usd,
         persist_path=data_dir / "budget_state.json",
     )
-    opus_client = OpusClient(config=cfg.opus, budget_tracker=budget_tracker)
-    vllm_server = VLLMServer(cfg.model)
+    teacher_client = TeacherClient(config=cfg.teacher, budget_tracker=budget_tracker)
+    llm_server = LLMServer(cfg.model)
     use_docker = None
     if args.sandbox == "docker":
         use_docker = True
@@ -122,14 +121,14 @@ async def main(args: argparse.Namespace) -> None:
 
     # Start the Ollama-backed LLM server
     logger.info("Starting Ollama-backed LLM server...")
-    await vllm_server.start()
+    await llm_server.start()
 
     try:
         # Create and run GEPA engine
         engine = GEPAEngine(
             config=cfg,
-            opus_client=opus_client,
-            vllm_server=vllm_server,
+            teacher_client=teacher_client,
+            llm_server=llm_server,
             arena_manager=arena_manager,
             tasks=tasks,
             data_dir=data_dir,
@@ -162,7 +161,7 @@ async def main(args: argparse.Namespace) -> None:
         print(f"    Calls:   {budget['num_calls']}")
 
     finally:
-        await vllm_server.stop()
+        await llm_server.stop()
 
 
 if __name__ == "__main__":

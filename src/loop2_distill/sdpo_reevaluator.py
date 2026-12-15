@@ -19,11 +19,6 @@ from typing import Any
 
 from src.loop2_distill.trace_collector import (
     TraceCollector,
-    FAILURE_WRONG_TOOL,
-    FAILURE_REASONING_ERROR,
-    FAILURE_LOOP,
-    FAILURE_TIMEOUT,
-    FAILURE_INCORRECT_OUTPUT,
 )
 from src.models import ActionType, PromptGenome, StepRecord, Trajectory
 
@@ -93,7 +88,7 @@ class SDPOReevaluator:
     async def reevaluate(
         self,
         trajectory: Trajectory,
-        vllm_server: Any,
+        llm_server: Any,
         genome: PromptGenome,
     ) -> list[ContrastivePair]:
         """Re-evaluate a failed trajectory with error feedback.
@@ -138,7 +133,7 @@ class SDPOReevaluator:
 
             # Get re-evaluated action from model
             try:
-                completion = await vllm_server.chat_completion(
+                completion = await llm_server.chat_completion(
                     messages=feedback_context,
                     temperature=0.1,
                     max_tokens=1024,
@@ -297,7 +292,7 @@ class SDPOReevaluator:
             parts.append(f"Failure type: {failure_type}")
 
         # Outcome
-        parts.append(f"Result: Task was NOT completed successfully.")
+        parts.append("Result: Task was NOT completed successfully.")
 
         return "\n".join(parts)
 

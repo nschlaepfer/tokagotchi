@@ -50,16 +50,19 @@ def arena_metric(
     trace: Any = None,
     pred_name: str | None = None,
     pred_trace: Any = None,
-) -> float:
+) -> float | dspy.Prediction:
     """Evaluate an agent's prediction against a task in a sandbox.
 
     This is the core metric function passed to ``dspy.GEPA(metric=...)``.
     It spins up a sandbox, runs the agent's solution, checks test commands,
     and returns a scalar score.
 
-    GEPA gets trace-aware feedback through DSPy's built-in trace capture
-    mechanism (when ``trace is not None``), not through the metric return.
-    The metric MUST return a float for DSPy's progress tracking to work.
+    When GEPA asks for feedback on one predictor it passes ``pred_name``.
+    In that case the metric returns ``dspy.Prediction(score=..., feedback=...)``
+    so the reflection LM reads *why* the attempt failed. Without the
+    feedback, GEPA falls back to a message that only states the score.
+    Every other call (``pred_name is None``) returns a plain float, as
+    before, so ``dspy.Evaluate`` and progress tracking are unchanged.
 
     Parameters
     ----------
@@ -69,11 +72,14 @@ def arena_metric(
         The agent's prediction with ``solution`` and optional ``trajectory``.
     trace : optional
         DSPy execution trace (available during optimization).
+    pred_name : str, optional
+        Set by GEPA when it collects feedback for one predictor.
 
     Returns
     -------
-    float
-        Score between 0.0 and 1.0.
+    float or dspy.Prediction
+        Score between 0.0 and 1.0, wrapped with feedback text when
+        ``pred_name`` is set.
     """
     global _arena_manager
     if _arena_manager is None:
@@ -83,7 +89,11 @@ def arena_metric(
                 "execution is disabled. Set TOKAGOTCHI_UNSAFE_HOST_CODE_EXECUTION=1 "
                 "only for explicit local experiments."
             )
-            return 0.0
+            return _metric_result(
+                0.0,
+                "The sandbox is disabled, so the solution could not be run.",
+                pred_name,
+            )
         _arena_manager = SubprocessManager(inherit_environment=False)
 
     task_desc = gold.get("task_description", "")
@@ -95,9 +105,16 @@ def arena_metric(
     if task_spec is None:
         # Can't run test commands without TaskSpec — score based on output quality
         has_answer = len(solution.strip()) > 10
-        return 0.3 if has_answer else 0.0
+        return _metric_result(
+            0.3 if has_answer else 0.0,
+            "No test commands were available for this task, so only the "
+            "presence of an answer was scored."
+            + ("" if has_answer else " The agent produced no meaningful answer."),
+            pred_name,
+        )
 
     # Create sandbox and run test commands
+    sandbox_id: str | None = None
     try:
         sandbox_id = _arena_manager.create_container(task_spec)
         set_tool_context(_arena_manager, sandbox_id)
@@ -138,16 +155,28 @@ def arena_metric(
         )
 
         logger.debug("Metric score=%.4f for task: %s", score, task_desc[:60])
-        return round(score, 4)
+        return _metric_result(round(score, 4), feedback, pred_name)
 
     except Exception as e:
         logger.warning("Metric evaluation failed: %s", e)
-        return 0.0
+        return _metric_result(
+            0.0, f"Evaluation failed before scoring: {type(e).__name__}.", pred_name
+        )
     finally:
-        try:
-            _arena_manager.destroy_container(sandbox_id)
-        except Exception:
-            pass
+        if sandbox_id is not None:
+            try:
+                _arena_manager.destroy_container(sandbox_id)
+            except Exception:
+                pass
+
+
+def _metric_result(
+    score: float, feedback: str, pred_name: str | None
+) -> float | dspy.Prediction:
+    """Return a float, or score plus feedback when GEPA asks for a predictor."""
+    if pred_name is None:
+        return score
+    return dspy.Prediction(score=score, feedback=feedback)
 
 
 # ---------------------------------------------------------------------------

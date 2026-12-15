@@ -1,6 +1,6 @@
 """Evaluates a PromptGenome by running Qwen on tasks in the arena.
 
-Orchestrates the full agent loop: Qwen generates actions via vLLM chat
+Orchestrates the full agent loop: Qwen generates actions via the Ollama chat
 completion, tools execute them in Docker containers, observations are
 fed back, and results are aggregated into an EvalResult.
 """
@@ -17,9 +17,8 @@ from typing import Any
 from src.arena.docker_manager import DockerManager
 from src.arena.tools import bash_tool, file_tool, python_tool, submit_tool
 from src.arena.tools.common import ToolResult
-from src.config import ArenaConfig, Loop1Config
 from src.evaluation.task_judge import TaskJudge
-from src.infra.vllm_server import VLLMServer
+from src.infra.llm_server import LLMServer
 from src.infra import wandb_tracker
 from src.models import (
     ActionType,
@@ -211,7 +210,7 @@ async def _dispatch_tool(
 async def _run_agent_loop(
     genome: PromptGenome,
     task: TaskSpec,
-    vllm_server: VLLMServer,
+    llm_server: LLMServer,
     docker_mgr: DockerManager,
     *,
     max_steps: int = MAX_STEPS_DEFAULT,
@@ -226,7 +225,7 @@ async def _run_agent_loop(
     """
     trajectory = Trajectory(
         task=task,
-        model_id=vllm_server.config.name,
+        model_id=llm_server.config.name,
         prompt_genome_id=genome.genome_id,
     )
 
@@ -251,14 +250,14 @@ async def _run_agent_loop(
 
             # Get Qwen's response
             try:
-                completion = await vllm_server.chat_completion(
+                completion = await llm_server.chat_completion(
                     messages,
                     temperature=0.7,
                     max_tokens=2048,
                 )
                 raw_response = completion.choices[0].message.content or ""
             except Exception as exc:
-                logger.error("vLLM chat completion failed: %s", exc)
+                logger.error("Chat completion failed: %s", exc)
                 raw_response = f"[think]\nError calling model: {exc}"
 
             # Parse into actions
@@ -419,7 +418,7 @@ def _compute_outcome_reward(trajectory: Trajectory, task: TaskSpec) -> float:
 async def evaluate_genome(
     genome: PromptGenome,
     tasks: list[TaskSpec],
-    vllm_server: VLLMServer,
+    llm_server: LLMServer,
     arena_manager: Any,
     *,
     max_concurrent: int = 4,
@@ -437,7 +436,7 @@ async def evaluate_genome(
         The prompt genome to evaluate.
     tasks:
         List of tasks to run the agent on.
-    vllm_server:
+    llm_server:
         The local LLM server for Qwen inference.
     arena_manager:
         Docker manager for arena containers.
@@ -461,7 +460,7 @@ async def evaluate_genome(
                 return await _run_agent_loop(
                     genome,
                     task,
-                    vllm_server,
+                    llm_server,
                     arena_manager,
                     max_steps=max_steps_per_task,
                     timeout_seconds=timeout_per_task,
@@ -472,7 +471,7 @@ async def evaluate_genome(
                 )
                 return Trajectory(
                     task=task,
-                    model_id=vllm_server.config.name,
+                    model_id=llm_server.config.name,
                     prompt_genome_id=genome.genome_id,
                     success=False,
                 )

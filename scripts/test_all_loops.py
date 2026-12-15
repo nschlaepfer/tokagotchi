@@ -115,7 +115,7 @@ def test_00_imports():
     import src.evaluation.task_judge
     import src.infra.ollama_utils
     import src.orchestrator.budget_tracker
-    import src.orchestrator.opus_client
+    import src.orchestrator.teacher_client
     import src.orchestrator.safety_gates
     import src.usage_flywheel
     import src.usage_flywheel.codex_harness
@@ -123,6 +123,8 @@ def test_00_imports():
     import src.usage_flywheel.flywheel
     import src.usage_flywheel.redaction
     import src.usage_flywheel.store
+    import src.soft_prompt
+    import src.loop1_gepa.mutation_validation
     return "All modules imported successfully"
 
 
@@ -137,15 +139,15 @@ def test_01_config_loading():
     cfg = load_config(PROJECT_ROOT / "config")
     assert isinstance(cfg, MasterConfig), f"Expected MasterConfig, got {type(cfg)}"
     assert cfg.model.ollama_port == 11434, f"Expected port 11434, got {cfg.model.ollama_port}"
-    assert cfg.opus.daily_budget_usd > 0, "Daily budget should be positive"
-    assert cfg.opus.provider == "codex", f"Expected default provider codex, got {cfg.opus.provider}"
-    assert cfg.opus.model == "gpt-5.6-sol", f"Expected GPT-5.6 Sol, got {cfg.opus.model}"
+    assert cfg.teacher.daily_budget_usd > 0, "Daily budget should be positive"
+    assert cfg.teacher.provider == "codex", f"Expected default provider codex, got {cfg.teacher.provider}"
+    assert cfg.teacher.model == "gpt-6.2-sol", f"Expected GPT-6.2 Sol, got {cfg.teacher.model}"
     assert cfg.usage_flywheel.enabled is True, "Usage flywheel should be enabled"
     assert cfg.usage_flywheel.codex_boost == "on_failure", cfg.usage_flywheel.codex_boost
     assert cfg.loop1.population_size > 0, "Population size should be positive"
     assert cfg.loop3.algorithm == "grpo", f"Expected grpo, got {cfg.loop3.algorithm}"
     assert len(cfg.loop1.pareto_objectives) >= 3, "Should have at least 3 pareto objectives"
-    return f"MasterConfig loaded: student={cfg.model.name}, teacher={cfg.opus.provider}/{cfg.opus.model}"
+    return f"MasterConfig loaded: student={cfg.model.name}, teacher={cfg.teacher.provider}/{cfg.teacher.model}"
 
 
 # ===================================================================
@@ -343,15 +345,15 @@ def test_05_budget_tracker():
 # ===================================================================
 
 def test_06_teacher_client():
-    """Verify OpusClient builds the default Codex command without calling a model."""
+    """Verify TeacherClient builds the default Codex command without calling a model."""
 
-    from src.orchestrator.opus_client import OpusClient
+    from src.orchestrator.teacher_client import TeacherClient
     from src.orchestrator.budget_tracker import BudgetTracker
-    from src.config import OpusConfig
+    from src.config import TeacherConfig
 
-    cfg = OpusConfig(
+    cfg = TeacherConfig(
         provider="codex",
-        model="gpt-5.6-sol",
+        model="gpt-6.2-sol",
         model_reasoning_effort="medium",
         daily_budget_usd=5.0,
         hourly_budget_usd=2.0,
@@ -359,17 +361,33 @@ def test_06_teacher_client():
         default_max_turns=1,
     )
     budget = BudgetTracker(hourly_limit_usd=2.0, daily_limit_usd=5.0)
-    client = OpusClient(config=cfg, budget_tracker=budget)
+    client = TeacherClient(config=cfg, budget_tracker=budget)
 
     cmd, stdin_text = client._build_command(
         "Return {\"status\":\"ok\"}",
         json_schema={"type": "object", "required": ["status"]},
         max_turns=1,
     )
-    assert cmd[:4] == ["codex", "exec", "--model", "gpt-5.6-sol"]
+    assert cmd[:4] == ["codex", "exec", "--model", "gpt-6.2-sol"]
     assert "--sandbox" in cmd and "read-only" in cmd
     assert any("model_reasoning_effort" in arg for arg in cmd)
     assert stdin_text is None
+
+    # Optional Claude Code provider: tools are disabled with --tools, not
+    # --allowedTools (which only auto-approves), and long prompts use stdin.
+    claude = TeacherClient(
+        config=TeacherConfig(provider="claude", model="opus", model_reasoning_effort="high"),
+        budget_tracker=BudgetTracker(hourly_limit_usd=2.0, daily_limit_usd=5.0),
+    )
+    claude_cmd, claude_stdin = claude._build_command("short prompt", max_turns=1)
+    assert claude_cmd[claude_cmd.index("--model") + 1] == "opus", claude_cmd
+    assert claude_cmd[claude_cmd.index("--tools") + 1] == "", claude_cmd
+    assert "--allowedTools" not in claude_cmd and claude_stdin is None, claude_cmd
+    tool_cmd, _ = claude._build_command("short prompt", tools=["Read", "Grep"], max_turns=1)
+    assert tool_cmd[tool_cmd.index("--tools") + 1] == "Read,Grep", tool_cmd
+    assert tool_cmd[tool_cmd.index("--allowedTools") + 1] == "Read,Grep", tool_cmd
+    long_cmd, long_stdin = claude._build_command("x" * 5000, max_turns=1)
+    assert long_stdin == "x" * 5000 and "-" not in long_cmd, long_cmd
 
     return f"Teacher client default OK: {' '.join(cmd[:8])}"
 
@@ -383,7 +401,6 @@ def test_07_gepa_lite():
 
     async def _run():
         from src.loop1_gepa.prompt_genome import create_seed_genome
-        from src.models import PromptGenome
 
         # Step 1: Create seed genome
         genome = create_seed_genome()
@@ -439,16 +456,16 @@ def test_07_gepa_lite():
             ollama_ok = False
 
         # Step 3: Verify Codex teacher mutation command wiring without a remote call.
-        from src.orchestrator.opus_client import OpusClient
+        from src.orchestrator.teacher_client import TeacherClient
         from src.orchestrator.budget_tracker import BudgetTracker
 
         teacher_budget = BudgetTracker(hourly_limit_usd=2.0, daily_limit_usd=5.0)
-        teacher_client = OpusClient(config=cfg.opus, budget_tracker=teacher_budget)
+        teacher_client = TeacherClient(config=cfg.teacher, budget_tracker=teacher_budget)
         teacher_cmd, _ = teacher_client._build_command(
             f"Suggest one small improvement:\n\n{genome.system_prompt[:300]}",
             max_turns=1,
         )
-        teacher_ok = teacher_cmd[:2] == ["codex", "exec"] if cfg.opus.provider == "codex" else len(teacher_cmd) > 0
+        teacher_ok = teacher_cmd[:2] == ["codex", "exec"] if cfg.teacher.provider == "codex" else len(teacher_cmd) > 0
 
         if not ollama_ok and not teacher_ok:
             skip("Neither Ollama nor teacher command wiring available for GEPA lite test")
@@ -929,8 +946,8 @@ def test_16_usage_flywheel_store():
         assert report.total_replacements == 1
 
         trace = UsageTrace(user_task=redacted, redaction_report=report.as_dict())
-        trace.student_model = "qwen3.6:27b"
-        trace.teacher_model = "gpt-5.6-sol"
+        trace.student_model = "qwen3.8:27b"
+        trace.teacher_model = "gpt-6.2-sol"
         trace.student_status = "empty"
         trace.codex_status = "ok"
         trace.boost_used = True
@@ -1094,7 +1111,7 @@ def test_19_codex_harness_command():
 
     harness = CodexHarness(
         cwd=PROJECT_ROOT,
-        model="gpt-5.6-sol",
+        model="gpt-6.2-sol",
         effort="medium",
         sandbox="read-only",
     )
@@ -1102,7 +1119,7 @@ def test_19_codex_harness_command():
         "Reply OK",
         output_path=PROJECT_ROOT / "data" / "usage_traces" / "last.txt",
     )
-    assert cmd[:4] == ["codex", "exec", "--model", "gpt-5.6-sol"]
+    assert cmd[:4] == ["codex", "exec", "--model", "gpt-6.2-sol"]
     assert "--json" in cmd
     assert "--output-last-message" in cmd
     assert "--sandbox" in cmd and "read-only" in cmd
@@ -1716,6 +1733,421 @@ def test_27_tokagotchi_doctor():
     return "Doctor reports local readiness and keeps autonomy locked"
 
 
+def test_28_loop1_mutation_validation():
+    """Teacher chat replies must never become a Loop 1 genome."""
+    from src.loop1_gepa.mutation_validation import (
+        MutationRejected,
+        find_conversational_issues,
+        validate_mutation_payload,
+    )
+    from src.loop1_gepa.prompt_genome import create_seed_genome
+    from src.loop1_gepa.mutation_operators import propose_mutation
+    from src.models import EvalResult
+    from src.orchestrator.teacher_client import TeacherResponse
+
+    # The two "prompts" that ended up in the old loop1_results.json.
+    bad_replies = [
+        "I'd be happy to help optimize a system prompt for a Qwen 3.5 27B coding agent. "
+        "Could you share the current system prompt you want to optimize?",
+        "I've reviewed the codebase. The prompt is defined in run_loop1_lite.py (lines 273-296). "
+        "What specifically do you need help with?",
+    ]
+    for reply in bad_replies:
+        try:
+            validate_mutation_payload({"system_prompt": reply})
+        except MutationRejected as exc:
+            assert exc.issues, "Rejection should carry reasons"
+        else:
+            raise AssertionError(f"Chat reply was accepted as a prompt: {reply[:60]}")
+
+    # Non-JSON or empty teacher output arrives as {} from the client.
+    for payload in ({}, {"system_prompt": ""}, {"diagnosis": "only a diagnosis"}, "not a dict"):
+        try:
+            validate_mutation_payload(payload)  # type: ignore[arg-type]
+        except MutationRejected:
+            pass
+        else:
+            raise AssertionError(f"Empty payload was accepted: {payload!r}")
+
+    # Real prompts pass, including ones that tell the agent when to ask questions.
+    seed = create_seed_genome()
+    good_prompts = [
+        seed.system_prompt,
+        "You are a careful coding agent working inside a sandbox. Before acting, restate the task "
+        "in one sentence, plan which tools you will use, then run them one at a time and check each "
+        "result. If the task is ambiguous, ask the user one clarifying question. Finish with [submit].",
+    ]
+    for text in good_prompts:
+        assert not find_conversational_issues(text), find_conversational_issues(text)
+        assert validate_mutation_payload({"system_prompt": text})["system_prompt"] == text
+
+    too_long = {"system_prompt": "Use the tools step by step. " * 200}
+    try:
+        validate_mutation_payload(too_long, max_prompt_length=1000)
+    except MutationRejected as exc:
+        assert "system_prompt_too_long" in exc.issues
+    else:
+        raise AssertionError("Over-long prompt was accepted")
+
+    class _FakeTeacher:
+        def __init__(self, raw_json):
+            self.raw_json = raw_json
+
+        async def query(self, prompt, **kwargs):
+            return TeacherResponse(raw_json=self.raw_json, text=json.dumps(self.raw_json))
+
+    async def _run():
+        rejected = False
+        try:
+            await propose_mutation(_FakeTeacher({"system_prompt": bad_replies[0]}), seed, EvalResult())
+        except MutationRejected:
+            rejected = True
+        assert rejected, "Engine mutation path should raise MutationRejected on a chat reply"
+
+        good = {
+            "mutation_type": "add_constraint",
+            "diagnosis": "Agent forgets to submit.",
+            "system_prompt": good_prompts[1],
+            "mutation_rationale": "Make the submit step explicit.",
+        }
+        _, child = await propose_mutation(_FakeTeacher(good), seed, EvalResult())
+        assert child.system_prompt == good_prompts[1]
+        assert child.generation == seed.generation + 1
+
+        # The lite script keeps the parent genome when the reply is rejected.
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location(
+            "run_loop1_lite", PROJECT_ROOT / "scripts" / "run_loop1_lite.py"
+        )
+        lite = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = lite  # dataclasses look the module up by name
+        spec.loader.exec_module(lite)
+        parent = lite.PromptGenome(system_prompt=seed.system_prompt, generation=2)
+        kept, outcome = await lite.propose_mutation(
+            parent, [], _FakeTeacher({"system_prompt": bad_replies[1]})
+        )
+        assert kept is parent and outcome["status"] == "rejected", outcome
+        child_lite, outcome = await lite.propose_mutation(
+            parent,
+            [],
+            _FakeTeacher({
+                "diagnosis": "x",
+                "system_prompt": good_prompts[1],
+                "tool_instructions": "",
+                "cot_scaffold": "",
+            }),
+        )
+        assert outcome["status"] == "accepted" and child_lite.generation == 3
+
+    asyncio.run(_run())
+    return "Chat replies are rejected in both Loop 1 paths; real prompts pass"
+
+
+def test_29_soft_prompt_loop():
+    """Soft-prompt loop: trace selection, layout, composition cost and gating (CPU only)."""
+    import tempfile
+
+    from src.config import MasterConfig, load_config
+    from src.soft_prompt.compose import SoftPromptRecord, list_soft_prompts, plan_composition
+    from src.soft_prompt.layout import (
+        build_example_layout,
+        choose_context_prefix,
+        example_key,
+        split_rendered_chat,
+    )
+    from src.soft_prompt.schedule import cosine_lr
+    from src.soft_prompt.traces import select_training_examples
+
+    cfg = load_config(PROJECT_ROOT / "config")
+    sp = cfg.soft_prompt
+    assert sp.enabled is False, "Soft-prompt loop must be off by default"
+    assert sp.num_virtual_tokens == 256 and sp.prefix_fraction == 0.5
+
+    def record(meta, answer="Done."):
+        return {
+            "example": {"messages": [
+                {"role": "system", "content": "You are a coding agent."},
+                {"role": "user", "content": "Fix the failing test."},
+                {"role": "assistant", "content": answer},
+            ]},
+            "metadata": meta,
+        }
+
+    records = [
+        record({"source": "usage_flywheel", "review_status": "accepted", "task_type": "real_user_task"}),
+        record({"source": "usage_flywheel", "review_status": "unreviewed", "task_type": "real_user_task"}),
+        record({"source": "usage_flywheel", "review_status": "accepted", "is_private": True}),
+        record({"source": "codex", "failure_mode": "teacher_corrected", "task_type": "code_debugging"}),
+        record({"source": "codex", "failure_mode": "teacher_corrected", "task_type": "code_debugging",
+                "judge_passed": True}),
+        record({"source": "sdpo", "failure_mode": "sdpo_divergent", "task_type": "code_debugging",
+                "verified": True}),
+        record({"source": "usage_flywheel", "review_status": "accepted"}, answer="  "),
+    ]
+    datasets, skipped = select_training_examples(records)
+    assert {k: len(v) for k, v in datasets.items()} == {"real_user_task": 1, "code_debugging": 1}, datasets
+    assert skipped["unverified_teacher_trace"] == 1
+    assert skipped["private_or_sensitive"] == 1
+    assert skipped["not_teacher_trace"] == 1
+    assert skipped["no_assistant_response"] == 1
+    loose, _ = select_training_examples(records, include_unverified_teacher_traces=True)
+    assert len(loose["code_debugging"]) == 2
+
+    # Prefix F: about half of examples, deterministic, 128-256 tokens, never its own prompt.
+    pool = [[i] * 300 for i in range(50)]
+    keys = [example_key([{"role": "user", "content": f"task {i}"}]) for i in range(400)]
+    picks = [choose_context_prefix(k, pool, own_index=i % 50) for i, k in enumerate(keys)]
+    share = sum(1 for p in picks if p) / len(picks)
+    assert 0.40 <= share <= 0.60, share
+    assert all(128 <= len(p) <= 256 for p in picks if p)
+    assert all((i % 50) not in set(p) for i, p in enumerate(picks) if p)
+    assert picks[0] == choose_context_prefix(keys[0], pool, own_index=0)
+
+    # Slot goes right after the system header; only the response carries loss.
+    def chatml(messages, add_generation_prompt):
+        text = "".join(f"<|im_start|>{m['role']}\n{m['content']}<|im_end|>\n" for m in messages)
+        return text + ("<|im_start|>assistant\n" if add_generation_prompt else "")
+
+    chat = split_rendered_chat(chatml, records[0]["example"]["messages"])
+    assert chat.before_slot == "<|im_start|>system\n"
+    assert chat.after_slot.startswith("You are a coding agent.<|im_end|>")
+    assert chat.after_slot.endswith("<|im_start|>assistant\n")
+    assert chat.completion == "Done.<|im_end|>\n"
+    no_system = split_rendered_chat(chatml, records[0]["example"]["messages"][1:])
+    assert no_system.before_slot == "<|im_start|>system\n"
+    inference = split_rendered_chat(chatml, records[0]["example"]["messages"][:2], for_inference=True)
+    assert inference.completion == ""
+
+    layout = build_example_layout([1, 2], [3, 4, 5], [6, 7], num_virtual_tokens=4, prefix_ids=[9] * 10)
+    assert layout.slot_start == 12 and layout.prompt_length == 19 and layout.total_length == 21
+    assert layout.loss_mask() == [0] * 19 + [1, 1]
+    trimmed = build_example_layout([1, 2], [3, 4, 5], [6, 7], num_virtual_tokens=4,
+                                   prefix_ids=[9] * 10, max_seq_length=14)
+    assert len(trimmed.prefix_ids) == 3 and trimmed.total_length == 14
+    assert build_example_layout([1], [2], [3], num_virtual_tokens=4, max_seq_length=6) is None
+
+    # Composition cost against num_ctx 2048.
+    four = [SoftPromptRecord(skill=f"s{i}", path="", num_virtual_tokens=256) for i in range(4)]
+    plan = plan_composition(four, num_ctx=2048, max_context_fraction=0.5)
+    assert plan.ok and plan.soft_tokens == 1024 and plan.remaining_context == 1024
+    assert plan.skills == ["s0", "s1", "s2", "s3"]
+    five = four + [SoftPromptRecord(skill="s4", path="", num_virtual_tokens=256)]
+    assert "context_budget_exceeded" in plan_composition(five, num_ctx=2048).issues
+    assert "duplicate_skills:s0" in plan_composition(four + four[:1], num_ctx=8192).issues
+
+    with tempfile.TemporaryDirectory() as tmp:
+        skill_dir = Path(tmp) / "code_debugging"
+        skill_dir.mkdir()
+        (skill_dir / "meta.json").write_text(json.dumps({"skill": "code_debugging", "num_virtual_tokens": 256}))
+        saved = list_soft_prompts(tmp)
+        assert [r.skill for r in saved] == ["code_debugging"]
+
+    assert abs(cosine_lr(0, 200, 0.03, 0.003) - 0.03) < 1e-12
+    assert abs(cosine_lr(200, 200, 0.03, 0.003) - 0.003) < 1e-12
+    assert 0.003 < cosine_lr(100, 200, 0.03, 0.003) < 0.03
+
+    # Training is refused while the loop is disabled, before torch is imported.
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "run_soft_prompt_loop", PROJECT_ROOT / "scripts" / "run_soft_prompt_loop.py"
+    )
+    runner = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = runner
+    spec.loader.exec_module(runner)
+    refused = False
+    try:
+        runner.check_training_allowed(cfg)
+    except runner.SoftPromptLoopDisabled:
+        refused = True
+    assert refused, "Training must be refused when soft_prompt.enabled is false"
+
+    enabled = MasterConfig()
+    enabled.soft_prompt.enabled = True
+    from src.orchestrator.safety_gates import SafetyGateError
+
+    gated = False
+    try:
+        runner.check_training_allowed(enabled)
+    except SafetyGateError:
+        gated = True
+    assert gated, "Training must still need the autonomous-SFT safety gate"
+
+    # Optional: check the Muon orthogonalisation when torch is installed.
+    try:
+        import torch
+    except ImportError:
+        return "Selection, layout, composition and gating OK (torch not installed; Muon check skipped)"
+    from src.soft_prompt.trainer import newton_schulz_orthogonalize
+
+    ortho = newton_schulz_orthogonalize(torch.randn(16, 64, generator=torch.Generator().manual_seed(0)))
+    singular = torch.linalg.svdvals(ortho)
+    assert float(singular.max()) < 1.5 and float(singular.min()) > 0.5
+    return "Selection, layout, composition, gating and Muon step OK"
+
+
+def test_30_loop3_advantages_reach_batch():
+    """Each task group's GRPO advantages are computed once and used in the batch."""
+    import asyncio
+    import tempfile
+    from types import SimpleNamespace
+
+    from src.config import Loop3Config
+    from src.loop3_rl.rl_runner import RLRunner
+
+    group_rewards = {"task-a": [1.0, 0.0, 0.5], "task-b": [0.2, 0.8]}
+
+    class FakeTreeGRPO:
+        def __init__(self):
+            self.advantage_calls = []
+            self.batch_args = None
+
+        async def generate_tree_rollouts(self, task, **_kwargs):
+            return [f"{task.task_id}-traj{i}" for i in range(len(group_rewards[task.task_id]))]
+
+        def compute_grpo_advantages(self, trajectories, rewards):
+            self.advantage_calls.append(list(rewards))
+            return [round(r * 10.0 + len(self.advantage_calls), 3) for r in rewards]
+
+        def prepare_training_batch(self, all_trajectories, all_advantages):
+            self.batch_args = (all_trajectories, all_advantages)
+            return {"advantages": all_advantages}
+
+    with tempfile.TemporaryDirectory() as tmp:
+        runner = RLRunner(Loop3Config(), output_dir=tmp)
+        fake = FakeTreeGRPO()
+        runner._tree_grpo = fake
+        runner._filter = SimpleNamespace(filter_batch=lambda trajs, rews: (trajs, rews))
+
+        async def fake_rewards(trajectories, task, *_args):
+            return list(group_rewards[task.task_id])
+
+        async def fake_training_step(batch, config):
+            return 0.25
+
+        runner._compute_rewards = fake_rewards
+        runner._training_step = fake_training_step
+
+        tasks = [SimpleNamespace(task_id="task-a"), SimpleNamespace(task_id="task-b")]
+        metrics = asyncio.run(
+            runner._run_epoch(
+                epoch=0,
+                tasks=tasks,
+                base_model_path="unused",
+                rollout_server=None,
+                arena_manager=None,
+                teacher_client=None,
+                config=Loop3Config(),
+                genome=None,
+            )
+        )
+
+    assert metrics["status"] == "completed", metrics
+    assert len(fake.advantage_calls) == 2, (
+        f"Advantages should be computed once per task group, got {len(fake.advantage_calls)} calls"
+    )
+    _, batch_advantages = fake.batch_args
+    assert batch_advantages == [[11.0, 1.0, 6.0], [4.0, 10.0]], batch_advantages
+    expected_mean = round(sum(sum(g) for g in batch_advantages) / 5, 4)
+    assert metrics["advantage_mean"] == expected_mean, metrics
+    return "Advantages computed once per group and passed to the batch and metrics"
+
+
+def test_31_dspy_metric_feedback():
+    """GEPA gets the metric's feedback text when it asks about one predictor."""
+    import importlib
+    import types
+
+    stubbed = False
+    try:
+        import dspy  # noqa: F401
+    except ImportError:
+        stub = types.ModuleType("dspy")
+
+        class _Record(dict):
+            def __init__(self, **kwargs):
+                super().__init__(**kwargs)
+                self.__dict__.update(kwargs)
+
+            def with_inputs(self, *_keys):
+                return self
+
+        stub.Prediction = _Record
+        stub.Example = _Record
+        sys.modules["dspy"] = stub
+        stubbed = True
+
+    try:
+        import dspy
+
+        metric = importlib.import_module("src.loop1_gepa.dspy_metric")
+
+        class Gold(dict):
+            _task_spec = None
+
+        gold = Gold(task_description="Count the lines in data.txt")
+        pred = dspy.Prediction(solution="There are 42 lines in data.txt.")
+
+        class FakeArena:
+            def __init__(self):
+                self.destroyed = []
+
+            def create_container(self, task_spec):
+                return "sandbox-1"
+
+            def destroy_container(self, sandbox_id):
+                self.destroyed.append(sandbox_id)
+
+        arena = FakeArena()
+        saved = {
+            name: getattr(metric, name)
+            for name in (
+                "_write_solution_files", "_run_tests", "_check_expected_output",
+                "_assess_format_compliance", "set_tool_context", "_arena_manager",
+            )
+        }
+        try:
+            metric.set_arena_manager(arena)
+
+            # No TaskSpec: plain float for evaluation, score plus feedback for GEPA.
+            plain = metric.arena_metric(gold, pred)
+            assert isinstance(plain, float) and plain == 0.3, plain
+            rich = metric.arena_metric(gold, pred, None, "agent", None)
+            assert rich["score"] == 0.3 and "No test commands" in rich["feedback"], rich
+
+            # Sandbox path with one failing test: feedback names the failure.
+            metric.set_tool_context = lambda *_a: None
+            metric._write_solution_files = lambda *_a: None
+            metric._run_tests = lambda *_a: [
+                {"command": "test -s result.txt", "passed": False, "exit_code": 1, "stderr": "empty"}
+            ]
+            metric._check_expected_output = lambda *_a: False
+            metric._assess_format_compliance = lambda *_a: 0.0
+
+            class GoldWithSpec(dict):
+                _task_spec = object()
+
+            gold_spec = GoldWithSpec(task_description="Write the answer to result.txt")
+            score_only = metric.arena_metric(gold_spec, pred)
+            assert isinstance(score_only, float), score_only
+            with_feedback = metric.arena_metric(gold_spec, pred, None, "agent", None)
+            assert with_feedback["score"] == score_only, (with_feedback, score_only)
+            assert "FAILED test: test -s result.txt" in with_feedback["feedback"], with_feedback
+            assert "FORMAT ISSUE" in with_feedback["feedback"], with_feedback
+            assert arena.destroyed == ["sandbox-1", "sandbox-1"], arena.destroyed
+        finally:
+            for name, value in saved.items():
+                setattr(metric, name, value)
+    finally:
+        if stubbed:
+            for name in ("dspy", "src.loop1_gepa.dspy_metric", "src.loop1_gepa.dspy_tools"):
+                sys.modules.pop(name, None)
+
+    suffix = " (dspy not installed; used a stand-in Prediction)" if stubbed else ""
+    return "Metric returns feedback to GEPA and a float otherwise" + suffix
+
+
 # ===================================================================
 # Main
 # ===================================================================
@@ -1770,6 +2202,10 @@ def main():
         ("Test 26: Strict benchmark loading", test_25_strict_benchmark_loading),
         ("Test 27: Docker proof runner dry run", test_26_docker_proof_runner_dry_run),
         ("Test 28: Tokagotchi doctor", test_27_tokagotchi_doctor),
+        ("Test 29: Loop 1 mutation validation", test_28_loop1_mutation_validation),
+        ("Test 30: Soft-prompt loop (CPU)", test_29_soft_prompt_loop),
+        ("Test 31: Loop 3 advantages reach the batch", test_30_loop3_advantages_reach_batch),
+        ("Test 32: DSPy metric feedback", test_31_dspy_metric_feedback),
     ]
 
     for name, func in tests:

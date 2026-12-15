@@ -14,12 +14,12 @@ def __getattr__(name: str):
     if name == "MasterLoop":
         from src.orchestrator.master_loop import MasterLoop
         return MasterLoop
-    if name == "OpusClient":
-        from src.orchestrator.opus_client import OpusClient
-        return OpusClient
-    if name == "OpusResponse":
-        from src.orchestrator.opus_client import OpusResponse
-        return OpusResponse
+    if name in ("TeacherClient", "OpusClient"):
+        from src.orchestrator.teacher_client import TeacherClient
+        return TeacherClient
+    if name in ("TeacherResponse", "OpusResponse"):
+        from src.orchestrator.teacher_client import TeacherResponse
+        return TeacherResponse
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
@@ -28,6 +28,6 @@ __all__ = [
     "BudgetTracker",
     "ExperimentGit",
     "MasterLoop",
-    "OpusClient",
-    "OpusResponse",
+    "TeacherClient",
+    "TeacherResponse",
 ]

@@ -17,14 +17,14 @@ from pathlib import Path
 from src.infra import wandb_tracker
 from typing import Any
 
-from src.arena.docker_manager import DockerManager
-from src.config import Loop1Config, MasterConfig, load_config
-from src.infra.vllm_server import VLLMServer
+from src.config import Loop1Config, MasterConfig
+from src.infra.llm_server import LLMServer
 from src.models import EvalResult, PromptGenome, TaskSpec
-from src.orchestrator.opus_client import OpusClient
+from src.orchestrator.teacher_client import TeacherClient
 
 from src.loop1_gepa.evaluator import evaluate_genome
 from src.loop1_gepa.mutation_operators import MutationOperator, propose_mutation
+from src.loop1_gepa.mutation_validation import MutationRejected
 from src.loop1_gepa.pareto_tracker import ParetoTracker
 from src.loop1_gepa.prompt_genome import (
     create_seed_genome,
@@ -58,7 +58,7 @@ class IterationRecord:
     best_scores: dict[str, float] = field(default_factory=dict)
     mutation_types: list[str] = field(default_factory=list)
     eval_duration_seconds: float = 0.0
-    opus_cost_usd: float = 0.0
+    teacher_cost_usd: float = 0.0
 
 
 # ---------------------------------------------------------------------------
@@ -81,9 +81,9 @@ class GEPAEngine:
     ----------
     config:
         Master configuration (uses config.loop1 for GEPA-specific settings).
-    opus_client:
+    teacher_client:
         Client for teacher-driven mutation proposals.
-    vllm_server:
+    llm_server:
         Local LLM server for Qwen inference during evaluation.
     arena_manager:
         Docker manager for arena containers.
@@ -96,16 +96,16 @@ class GEPAEngine:
     def __init__(
         self,
         config: MasterConfig,
-        opus_client: OpusClient,
-        vllm_server: VLLMServer,
+        teacher_client: TeacherClient,
+        llm_server: LLMServer,
         arena_manager: Any,
         tasks: list[TaskSpec] | None = None,
         data_dir: str | Path | None = None,
     ) -> None:
         self.config = config
         self.loop1_config: Loop1Config = config.loop1
-        self.opus_client = opus_client
-        self.vllm_server = vllm_server
+        self.teacher_client = teacher_client
+        self.llm_server = llm_server
         self.arena_manager = arena_manager
         self.tasks = tasks or []
 
@@ -119,7 +119,7 @@ class GEPAEngine:
         self.history: list[IterationRecord] = []
 
         # Rate limiting: track teacher calls per hour
-        self._opus_call_timestamps: list[float] = []
+        self._teacher_call_timestamps: list[float] = []
 
         # Mutation diversity: cycle through high-impact types
         self._mutation_type_cycle = [
@@ -363,13 +363,22 @@ class GEPAEngine:
 
                 try:
                     mutation_type, mutated = await propose_mutation(
-                        self.opus_client,
+                        self.teacher_client,
                         parent,
                         eval_result,
                         required_type=required_type,
+                        max_prompt_length=self.loop1_config.max_prompt_length,
                     )
-                    self._opus_call_timestamps.append(time.monotonic())
+                    self._teacher_call_timestamps.append(time.monotonic())
                     return mutation_type, mutated
+                except MutationRejected as exc:
+                    self._teacher_call_timestamps.append(time.monotonic())
+                    logger.warning(
+                        "Dropped teacher mutation for %s: %s",
+                        parent.genome_id,
+                        exc,
+                    )
+                    return None
                 except Exception as exc:
                     logger.error(
                         "Mutation proposal failed for %s: %s",
@@ -494,7 +503,7 @@ class GEPAEngine:
                 eval_result = await evaluate_genome(
                     genome,
                     eval_tasks,
-                    self.vllm_server,
+                    self.llm_server,
                     self.arena_manager,
                     max_concurrent=4,
                 )
@@ -575,18 +584,18 @@ class GEPAEngine:
         one_hour_ago = now - 3600
 
         # Prune old timestamps
-        self._opus_call_timestamps = [
-            t for t in self._opus_call_timestamps if t > one_hour_ago
+        self._teacher_call_timestamps = [
+            t for t in self._teacher_call_timestamps if t > one_hour_ago
         ]
 
         max_per_hour = self.loop1_config.experiments_per_hour
-        if len(self._opus_call_timestamps) >= max_per_hour:
-            oldest = self._opus_call_timestamps[0]
+        if len(self._teacher_call_timestamps) >= max_per_hour:
+            oldest = self._teacher_call_timestamps[0]
             wait_time = 3600 - (now - oldest) + 1.0
             if wait_time > 0:
                 logger.info(
                     "Rate limit reached (%d/%d per hour). Waiting %.1fs",
-                    len(self._opus_call_timestamps),
+                    len(self._teacher_call_timestamps),
                     max_per_hour,
                     wait_time,
                 )

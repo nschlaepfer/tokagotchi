@@ -11,7 +11,7 @@ The product loop is:
 1. A user gives tokagotchi a real local task.
 2. The local student model tries the task first.
 3. Tokagotchi records a local trace: task, repo metadata, student output, status, and later feedback.
-4. If the student fails, stalls, or is unavailable, Codex GPT-5.6 Sol can rescue the task through `codex exec`.
+4. If the student fails, stalls, or is unavailable, Codex GPT-6.2 Sol can rescue the task through `codex exec`.
 5. The trace waits for user feedback: accept, reject, edit, mark private/sensitive, and rate usefulness.
 6. Only accepted, non-private, useful traces are promoted into the pending SFT buffer.
 7. GEPA/OmniGEPA-style optimizers use reviewed traces to improve prompts, harness settings, curriculum, and eventually LoRA/RL training data.
@@ -40,7 +40,7 @@ Codex CLI is the right boundary to start with because it already supplies the ag
 
 ```bash
 codex exec \
-  --model gpt-5.6-sol \
+  --model gpt-6.2-sol \
   -c 'model_reasoning_effort="medium"' \
   --sandbox read-only \
   --json \
@@ -89,7 +89,7 @@ python scripts/run_usage_flywheel.py "Fix the failing unit test and explain the 
 
 The command prints a `trace_id`, `trainability_reason`, and next review command. New traces are not appended to training data yet.
 
-The default local student request uses `num_ctx=2048`. This is intentional for 32GB VRAM stability with `qwen3.6:27b`; raise it only after a fresh smoke test passes.
+The default local student request uses `num_ctx=2048`. This is intentional for 32GB VRAM stability with `qwen3.8:27b`; raise it only after a fresh smoke test passes.
 
 Skip the local student and use Codex as the boosted teacher for a trace:
 
@@ -210,7 +210,7 @@ This goal is not complete when the code merely runs once. Success means:
 
 1. A user can run a real task through the flywheel from the CLI.
 2. The local student can attempt the task through Ollama when available.
-3. Codex GPT-5.6 Sol is the default boosted teacher path.
+3. Codex GPT-6.2 Sol is the default boosted teacher path.
 4. Claude Code / Opus remains available only as an optional provider.
 5. A trace is persisted locally with repo metadata, statuses, events, redaction info, and selected output.
 6. A usable answer cannot enter the pending SFT buffer until the user accepts it.
@@ -224,6 +224,9 @@ This goal is not complete when the code merely runs once. Success means:
 14. The docs state what is local, what is sent to Codex, and what remains future work.
 
 ## Validation status on 2026-07-27
+
+These checks ran on the earlier default, `qwen3.6:27b`. The default is now `qwen3.8:27b`; repeat the bounded smoke test before long runs.
+
 
 - `qwen3.6:27b` was pulled through Ollama and listed locally as a 17GB model.
 - A first unbounded smoke test failed with CUDA out-of-memory during model startup.
@@ -251,5 +254,6 @@ This goal is not complete when the code merely runs once. Success means:
 - Codex CLI docs: https://learn.chatgpt.com/docs/codex/cli
 - GEPA docs: https://gepa-ai.github.io/gepa/
 - OmniGEPA announcement: https://gepa-ai.github.io/gepa/blog/2026/07/22/optimize-anything-omni/
-- Qwen3.6 27B on Ollama: https://ollama.com/library/qwen3.6:27b
-- Qwen3.6 27B on Hugging Face: https://huggingface.co/Qwen/Qwen3.6-27B
+- Qwen3.8 27B on Ollama (current default): https://ollama.com/library/qwen3.8
+- Qwen3.8 27B on Hugging Face: https://huggingface.co/Qwen/Qwen3.8-27B
+- Qwen3.6 27B on Ollama (validated above): https://ollama.com/library/qwen3.6:27b

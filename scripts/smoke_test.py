@@ -28,9 +28,9 @@ def find_cli(name: str) -> str:
 
 
 CODEX_BIN = find_cli("codex")
-CODEX_MODEL = os.environ.get("TOKAGOTCHI_CODEX_MODEL", "gpt-5.6-sol")
+CODEX_MODEL = os.environ.get("TOKAGOTCHI_CODEX_MODEL", "gpt-6.2-sol")
 CODEX_EFFORT = os.environ.get("TOKAGOTCHI_CODEX_EFFORT", "medium")
-OLLAMA_MODEL = os.environ.get("TOKAGOTCHI_OLLAMA_MODEL", "qwen3.6:27b")
+OLLAMA_MODEL = os.environ.get("TOKAGOTCHI_OLLAMA_MODEL", "qwen3.8:27b")
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 logger = logging.getLogger("smoke_test")
